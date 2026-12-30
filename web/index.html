@@ -25,6 +25,7 @@
   </div>
   <ul id="lista"></ul>
   <section id="copias" hidden><h2>Copias para editar</h2><ul id="listacopias"></ul></section>
+  <section id="patrones" hidden><h2>Patrones</h2><ul id="listapatrones"></ul></section>
 </main>
 
 <main id="taller" hidden>
@@ -39,6 +40,7 @@
       <div id="datos"><input id="titulo" aria-label="Nombre del reel" maxlength="80"><p id="tono"></p></div>
       <div id="acciones">
         <button id="editar" title="Crea una copia para cambiar el orden de los acordes">Editar</button>
+        <button id="verpatrones" title="Detecta cómo se tocan los acordes">Patrones</button>
         <button id="calibrar">Ajustar teclado</button>
         <label>Octava <select id="octava"><option value="2">+2</option><option value="1">+1</option><option value="0" selected>original</option><option value="-1">−1</option><option value="-2">−2</option></select></label>
         <a id="midi" class="boton fuerte">Descargar MIDI</a>
@@ -57,7 +59,19 @@
           <span id="cuantos" aria-live="polite"></span>
           <button id="deshacer" title="Cmd + Z">Deshacer</button>
           <button id="rehacer" title="Cmd + Shift + Z">Rehacer</button>
-          <button id="inicial">Volver al orden inicial</button>
+          <button id="inicial">Volver al inicio</button>
+        </div>
+        <div id="patronfila">
+          <label>Patrón <select id="patron"></select></label>
+          <button id="escucharp">Escuchar</button>
+          <button id="aplicarp">Aplicar</button>
+          <button id="atodos">Aplicar a todos</button>
+          <button id="sinpatron">Quitar patrón</button>
+          <span></span>
+          <div>
+            <label>BPM <input id="bpm" type="number" min="30" max="240" step="1"></label>
+            <button id="pedalb" title="Pedal en los acordes que tienen un patrón">Pedal</button>
+          </div>
         </div>
         <div id="franja"><p id="pista">Arrastrá por esta franja para elegir varios</p>
         <div id="bloques" role="group" aria-label="Acordes en orden. Arrastrá uno para moverlo. Con Shift o Cmd elegís varios."></div></div>
@@ -89,9 +103,25 @@
     </div>
   </div>
 </dialog>
+<dialog id="panel" aria-labelledby="paneltitulo">
+  <div class="cabecera"><h2 id="paneltitulo">Patrones</h2><button id="cerrarpanel">Cerrar</button></div>
+  <div id="tempo">
+    <label>Pulso <select id="pulso"></select></label>
+    <label>BPM <input id="tbpm" type="number" min="30" max="240" step="1"></label>
+    <button id="mitad">Mitad</button>
+    <button id="doble">Doble</button>
+    <span class="rotulo">Notas por tiempo</span><div class="grupo" id="notask" role="group" aria-label="Notas por tiempo"></div>
+    <button id="metronomo">Escuchar con metrónomo</button>
+    <button id="confirmar" class="fuerte">Confirmar tempo</button>
+  </div>
+  <p id="estado" aria-live="polite"></p>
+  <ul id="detectados"></ul>
+  <p id="ignorados"></p>
+</dialog>
 <div id="soltar" hidden>Soltá el video para analizarlo</div>
 <div id="mensaje" role="status"></div>
 <script src="app.js"></script>
+<script src="patrones.js"></script>
 <script src="editar.js"></script>
 </body>
 </html>

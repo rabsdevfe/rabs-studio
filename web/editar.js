@@ -1,8 +1,9 @@
 'use strict';
 /* Pantalla "Editar": reordena, duplica y elimina los acordes de una copia. Nunca escribe sobre el reel original.
-   Comparte con app.js el dibujo y el sonido: mientras E existe, P es la música ya armada de la copia. */
+   Comparte con app.js el dibujo y el sonido, y con patrones.js la prueba de sonido: mientras E existe, P es la música ya armada de la copia. */
 // elegidos: posiciones en E.order, de menor a mayor. No sirven los ids: un bloque duplicado repite el suyo.
 let marcha = false, elegidos = [], ancla = 0, hechos = [], rehechos = [], cola = Promise.resolve(), arrastre = null;
+let biblio = [], patronElegido = '';
 const ANCHO_MIN = 76, PPS_MIN = 28;
 
 /* ---------- biblioteca ---------- */
@@ -26,10 +27,11 @@ $('#editar').onclick = async () => {
   catch (e) { decir(e.message, 7000); } finally { b.disabled = false; }
 };
 async function abrirEdicion(id, vigente) {
-  const d = await api('ediciones/' + encodeURIComponent(id));
+  const [d, ps] = await Promise.all([api('ediciones/' + encodeURIComponent(id)), api('patrones')]);
   while (tG) await guardarYa(); // una corrección hecha mientras cargaba va al reel, no a la copia
   if (!vigente()) return;
   pausar(); if ($('#dlg').open) $('#dlg').close();
+  biblio = ps; patronElegido = ps[0]?.id || '';
   E = info = d; P = d.project; sel = null; undo = []; bucle = null; ponerBucle(false);
   elegidos = []; hechos = []; rehechos = []; reloj.t = 0;
   $('#biblioteca').hidden = true; $('#taller').hidden = false; $('#taller').classList.add('editando'); clearTimeout(sondeo);
@@ -52,25 +54,31 @@ async function tocarEdicion() {
 document.addEventListener('visibilitychange', () => { if (E && document.hidden) pausar(); }); // oculta, la pestaña no puede programar notas
 
 /* ---------- cambios de orden ---------- */
-// f devuelve {order, sel} y, si puede, src: de qué posición sale cada bloque. Devuelve null si no hay nada que hacer.
-// Van en fila: cada cambio parte del anterior ya guardado, por eso f lee E.order y elegidos recién al ejecutarse.
+// f devuelve el estado nuevo: {order, sel} y, si cambian, applied, bpm y pedal. src dice de qué posición sale cada
+// bloque, y con eso viaja su patrón. Devuelve null si no hay nada que hacer.
+// Van en fila: cada cambio parte del anterior ya guardado, por eso f lee E y elegidos recién al ejecutarse.
 function aplicar(f, alGuardar = antes => { hechos.push(antes); rehechos = []; }) {
   const de = E; if (!de) return;
   pausar();
   cola = cola.then(async () => {
     if (E !== de) return; const c = f(); if (!c) return;
     try {
-      const antes = {order: E.order, sel: elegidos}, applied = c.src ? c.src.map(i => E.applied[i]) : c.applied ?? c.order.map(() => null);
-      const r = await api(`ediciones/${E.id}`, {method: 'PUT', json: {order: c.order, applied, bpm: E.bpm, pedal: E.pedal}}); if (E !== de) return;
+      const antes = {...estado(), sel: elegidos};
+      const nuevo = {order: c.order, applied: c.src ? c.src.map(i => E.applied[i]) : c.applied, bpm: c.bpm ?? E.bpm, pedal: c.pedal ?? E.pedal};
+      const r = await api(`ediciones/${E.id}`, {method: 'PUT', json: nuevo}); if (E !== de) return;
       const rep = bucle ? P.chords.findIndex(x => x.start === bucle[0] && x.end === bucle[1]) : -1;
-      pausar(); E.order = r.order; E.applied = r.applied; P = r.project; alGuardar(antes);
-      const b = rep < 0 ? null : P.chords[c.src ? c.src.indexOf(rep) : r.order.indexOf(antes.order[rep])];
+      pausar(); Object.assign(E, {order: r.order, applied: r.applied, bpm: r.bpm, pedal: r.pedal}); P = r.project; alGuardar(antes);
+      const k = c.src ? c.src.indexOf(rep) : mismo(antes.order, r.order) ? rep : r.order.indexOf(antes.order[rep]);
+      const b = rep < 0 ? null : P.chords[k];
       bucle = b ? [b.start, b.end] : null; if (!b) ponerBucle(false);
       elegidos = c.sel.filter(i => i < r.order.length); ancla = elegidos[0] ?? 0; ir(elegidos.length ? P.chords[ancla].start : reloj.t);
-    } catch (e) { if (E === de) decir('No se guardó el cambio, así que el orden queda como estaba. ' + e.message, 7000); }
+    } catch (e) { if (E === de) decir('No se guardó el cambio, así que todo queda como estaba. ' + e.message, 7000); }
     if (E === de) mostrarEdicion();
   });
 }
+const estado = () => ({order: E.order, applied: E.applied, bpm: E.bpm, pedal: E.pedal});
+const alInicio = () => ({order: E.initial, applied: E.initial.map(() => null), bpm: E.source_bpm, pedal: true});
+const distinto = c => JSON.stringify(c) !== JSON.stringify(estado());
 const desdeSrc = (src, sel) => ({src, sel, order: src.map(i => E.order[i])});
 const posiciones = () => E.order.map((_, i) => i);
 const igual = src => src.every((x, i) => x === i);
@@ -96,7 +104,52 @@ const deshacerOrden = () => volverA(hechos, rehechos), rehacerOrden = () => volv
 const mismo = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 $('#moverizq').onclick = () => mover(-1); $('#moverder').onclick = () => mover(1); $('#duplicar').onclick = duplicar; $('#eliminar').onclick = eliminar;
 $('#deshacer').onclick = deshacerOrden; $('#rehacer').onclick = rehacerOrden;
-$('#inicial').onclick = () => aplicar(() => mismo(E.order, E.initial) ? null : {order: E.initial, sel: []});
+$('#inicial').onclick = () => aplicar(() => distinto(alInicio()) ? {...alInicio(), sel: []} : null);
+
+/* ---------- patrones, BPM y pedal ---------- */
+// el elegido en la lista: uno de la biblioteca o el que ya tiene la copia, aunque se haya quitado de ahí
+const puesto = () => E.applied[elegidos.find(i => E.applied[i]) ?? -1] || null;
+const patronDe = v => v === 'puesto' ? puesto() : biblio.find(p => p.id === v) || null;
+function sinBpm(p) { if (!p) return p; const {bpm, ...resto} = p; return resto; } // el bpm de la lista es solo para escucharlo
+function poner(donde, p) {
+  aplicar(() => { const si = donde(); if (!si.length) return null; const applied = E.applied.map((x, i) => si.includes(i) ? p : x);
+    const c = {...estado(), applied}; return distinto(c) ? {...c, sel: elegidos} : null; });
+}
+function listaPatrones() {
+  const s = $('#patron'), propio = puesto(), enLista = propio && biblio.some(p => p.id === propio.id);
+  const ops = biblio.map(p => el('option', {value: p.id}, p.name));
+  if (propio && !enLista) ops.push(el('option', {value: 'puesto'}, `${propio.name} (en la copia)`));
+  s.replaceChildren(...(ops.length ? ops : [el('option', {value: ''}, 'No hay patrones guardados')]));
+  const quiero = propio ? enLista ? propio.id : 'puesto' : patronElegido;
+  s.value = quiero; if (s.selectedIndex < 0) s.selectedIndex = 0;
+  s.disabled = !ops.length; botonesPatron();
+}
+function botonesPatron() {
+  const p = patronDe($('#patron').value), m = elegidos.length;
+  $('#escucharp').disabled = !p || !m; $('#aplicarp').disabled = !p || !m; $('#atodos').disabled = !p; $('#sinpatron').disabled = !puesto();
+}
+$('#patron').onchange = e => { if (e.target.value !== 'puesto') patronElegido = e.target.value; botonesPatron(); e.target.blur(); };
+$('#aplicarp').onclick = () => poner(() => elegidos, sinBpm(patronDe($('#patron').value)));
+$('#atodos').onclick = () => poner(posiciones, sinBpm(patronDe($('#patron').value)));
+$('#sinpatron').onclick = () => poner(() => elegidos, null);
+$('#escucharp').onclick = async () => {
+  const p = patronDe($('#patron').value), de = E; if (!p || !elegidos.length) return;
+  pausar(); const tanda = tandaPrueba;
+  try {
+    await cola; if (E !== de) return;
+    const A = await api(`ediciones/${E.id}/prueba`, {method: 'POST', json: {index: elegidos[0], pattern: sinBpm(p), bpm: E.bpm}});
+    if (E !== de || tanda !== tandaPrueba) return;
+    const suelta = A.pedal.find(x => x[1] === 0 && x[0] > 0)?.[0], pisa = A.pedal.find(x => x[1] >= 64)?.[0];
+    tocarNotas(A.notes.map(n => pisa !== undefined && n.end >= pisa && n.end < suelta ? {...n, end: suelta} : n));
+  } catch (e) { decir(e.message); }
+};
+$('#bpm').onchange = e => {
+  const v = Number(e.target.value);
+  if (!(v >= 30 && v <= 240)) { decir('El BPM va de 30 a 240'); e.target.value = E.bpm; return; }
+  aplicar(() => v === E.bpm ? null : {...estado(), bpm: v, sel: elegidos});
+};
+$('#bpm').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+$('#pedalb').onclick = () => aplicar(() => ({...estado(), pedal: !E.pedal, sel: elegidos}));
 
 /* ---------- bloques ---------- */
 const botones = () => $$('#bloques button');
@@ -104,8 +157,10 @@ function mostrarEdicion() {
   soltarArrastre(); sostener();
   $('#tono').textContent = `${P.key.name ? P.key.name + '. ' : ''}${P.notes.length} notas. Copia de ${E.source.title}`;
   const foco = $('#bloques').contains(document.activeElement);
-  $('#bloques').replaceChildren(...P.chords.map(c => { const d = c.end - c.start;
-    const b = el('button', {title: `${c.name}: clic para elegirlo, doble clic para repetirlo, arrastrá para moverlo. Con Shift o Cmd elegís varios`}, c.name || 'Sin nombre');
+  $('#bpm').value = E.bpm; $('#pedalb').classList.toggle('on', E.pedal); $('#pedalb').setAttribute('aria-pressed', E.pedal);
+  $('#bloques').replaceChildren(...P.chords.map((c, i) => { const d = c.end - c.start, p = E.applied[i];
+    const b = el('button', {title: `${c.name}${p ? ', con el patrón ' + p.name : ''}: clic para elegirlo, doble clic para repetirlo, arrastrá para moverlo. Con Shift o Cmd elegís varios`}, c.name || 'Sin nombre');
+    if (p) b.append(el('small', {}, p.name));
     b.style.flex = `${d} 0 ${Math.max(ANCHO_MIN, d * PPS_MIN)}px`; return b; }));
   marcarElegidos(); if (elegidos.length) { aLaVista(botones()[elegidos[0]]); if (foco) botones()[elegidos[0]].focus(); }
 }
@@ -113,7 +168,7 @@ function marcarElegidos() {
   const m = elegidos.length, n = E.order.length;
   botones().forEach((b, i) => { const si = elegidos.includes(i); b.classList.toggle('elegido', si); b.setAttribute('aria-pressed', si); });
   $('#moverizq').disabled = !m || !correr(-1); $('#moverder').disabled = !m || !correr(1); $('#duplicar').disabled = !m; $('#eliminar').disabled = !m || m === n;
-  $('#deshacer').disabled = !hechos.length; $('#rehacer').disabled = !rehechos.length; $('#inicial').disabled = mismo(E.order, E.initial);
+  $('#deshacer').disabled = !hechos.length; $('#rehacer').disabled = !rehechos.length; $('#inicial').disabled = !distinto(alInicio()); listaPatrones();
   $('#cuantos').textContent = m > 1 ? `${m} acordes elegidos` : '';
 }
 function aLaVista(b) { const c = $('#bloques'); if (b.offsetLeft < c.scrollLeft) c.scrollLeft = b.offsetLeft; else if (b.offsetLeft + b.offsetWidth > c.scrollLeft + c.clientWidth) c.scrollLeft = b.offsetLeft + b.offsetWidth - c.clientWidth; }

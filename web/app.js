@@ -11,7 +11,8 @@ const video = $('#video');
 
 /* ---------- utilidades ---------- */
 let tMsg;
-function decir(t, ms = 4200) { const m = $('#mensaje'); m.textContent = t; m.classList.add('on'); clearTimeout(tMsg); tMsg = setTimeout(() => m.classList.remove('on'), ms); }
+function decir(t, ms = 4200) { const m = $('#mensaje'); ($('dialog[open]') || document.body).append(m); m.textContent = t; // un diálogo tapa lo que queda afuera
+  m.classList.add('on'); clearTimeout(tMsg); tMsg = setTimeout(() => m.classList.remove('on'), ms); }
 async function api(ruta, op = {}) {
   if (op.json) { op.body = JSON.stringify(op.json); op.headers = {'Content-Type': 'application/json'}; }
   let r;
@@ -31,7 +32,7 @@ async function biblioteca() {
   clearTimeout(sondeo);
   let ds; try { ds = await api('proyectos'); } catch (e) { decir(e.message); return; }
   if ($('#biblioteca').hidden) return;
-  listarCopias();
+  listarCopias(); listarPatrones();
   $('#vacio').hidden = ds.length > 0;
   $('#cuenta').textContent = ds.length ? ds.length + (ds.length === 1 ? ' guardado en esta Mac' : ' guardados en esta Mac') : '';
   $('#lista').replaceChildren(...ds.map(d => {
@@ -70,6 +71,7 @@ function irBiblioteca() { if (location.hash) location.hash = ''; else ruta(); }
 let turno = 0;
 async function ruta() {
   const id = location.hash.slice(1), mio = ++turno, vigente = () => mio === turno;
+  if ($('#panel').open) $('#panel').close();
   pausar(); if (E) await cola; await guardarYa(); if (!vigente()) return;
   cerrarEdicion();
   if (!id) { P = null; $('#taller').hidden = true; $('#biblioteca').hidden = false; return biblioteca(); }
@@ -172,6 +174,7 @@ function ir(t) {
   callar(); if (E) return; video.currentTime = Math.max(0, reloj.t + P.lag);
 }
 async function tocar() {
+  detenerPrueba();
   if (reloj.t > P.duration - .15) ir(enBucle ? bucle[0] : 0);
   if (enBucle && (reloj.t < bucle[0] - .05 || reloj.t >= bucle[1])) ir(bucle[0]);
   if (E) return tocarEdicion();
@@ -179,7 +182,7 @@ async function tocar() {
   try { await audio.play(); } catch { return; }
   reloj.a = audio.currentTime; reloj.base = performance.now() / 1000; prox = 0; video.play().catch(() => {}); $('#play').textContent = 'Pausar';
 }
-function pausar() { if (E) { ahora(); marcha = false; } if (!audio.paused) { ahora(); audio.pause(); } video.pause(); callar(); $('#play').textContent = 'Reproducir'; }
+function pausar() { detenerPrueba(); if (E) { ahora(); marcha = false; } if (!audio.paused) { ahora(); audio.pause(); } video.pause(); callar(); $('#play').textContent = 'Reproducir'; }
 $('#play').onclick = () => sonando() ? pausar() : tocar();
 audio.onended = pausar;
 [.25, .5, .75, 1].forEach(v => $('#vel').append(el('button', {class: v === 1 ? 'on' : '', onclick: e => { ahora(); vel = v; reloj.a = reloj.t; reloj.base = performance.now() / 1000; audio.playbackRate = video.playbackRate = v; callar(); $$('#vel button').forEach(b => b.classList.toggle('on', b === e.target)); }}, String(v).replace('.', ',') + '×')));
@@ -274,7 +277,7 @@ $('#caida').addEventListener('wheel', e => { e.preventDefault(); pausar(); ir(re
   m.onpointermove = e => { if (!ini) return; if (Math.abs(e.offsetX - ini.x) > 6) ini.m = true; if (ini.m) { const a = T(e); bucle = [Math.min(a, ini.t), Math.max(a, ini.t)]; } };
   m.onpointerup = e => { if (!ini) return; if (ini.m && bucle[1] - bucle[0] > .2) { ponerBucle(true); ir(bucle[0]); } else { if (!ini.m && enBucle && (ini.t < bucle[0] || ini.t > bucle[1])) ponerBucle(false); ir(ini.t); } ini = null; }; }
 addEventListener('keydown', e => {
-  if (!P || $('#dlg').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+  if (!P || $('dialog[open]') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
   if (E && teclaEdicion(e)) return;
   const k = e.key; if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'z') { e.preventDefault(); return deshacer(); } if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (k === ' ') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); sonando() ? pausar() : tocar(); }

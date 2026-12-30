@@ -3,6 +3,7 @@
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;height:100vh;display:flex;flex-direction:column}
 button,input,select,.boton{font:inherit;color:inherit}
+input[type=number]{background:var(--ebano);border:1px solid var(--pano3);border-radius:3px;padding:5px 8px;width:72px}
 button,.boton{background:var(--pano3);border:0;border-radius:3px;padding:7px 13px;cursor:pointer;text-decoration:none;white-space:nowrap;display:inline-block}
 button:hover,.boton:hover{background:#3a6e61}
 .fuerte{background:var(--marfil);color:var(--ebano);font-weight:600}.fuerte:hover{background:#fff}
@@ -48,11 +49,19 @@ h1{font-size:34px;letter-spacing:-.02em;margin:0 0 20px}
 #acordes button{position:absolute;top:0;height:100%;padding:0 7px;text-align:left;overflow:hidden;text-overflow:ellipsis;border-radius:0;border-left:2px solid var(--pano);background:var(--pano2);font-weight:600;font-size:14px}
 #acordes button:hover{background:var(--pano3)}#acordes button.on{background:var(--marfil);color:var(--ebano)}
 #listacopias li{grid-template-columns:minmax(150px,322px) 1fr auto}
-#copias h2{font-size:22px;letter-spacing:-.01em;margin:38px 0 14px}
+#copias h2,#patrones h2{font-size:22px;letter-spacing:-.01em;margin:38px 0 14px}
+#listapatrones{list-style:none;margin:0;padding:0}
+#listapatrones li{display:flex;gap:20px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--pano3)}
+#listapatrones li:last-child{border-bottom:1px solid var(--pano3)}
+#listapatrones li>div:first-child{flex:1;min-width:0}#listapatrones small{color:var(--tenue);display:block;font-size:14px}
+input.nombre{width:100%;max-width:460px;border-bottom:1px solid transparent;border-radius:0;background:none;border-width:0 0 1px}input.nombre:hover,input.nombre:focus{border-bottom:1px solid var(--tenue)}
 #taller.editando{grid-template-columns:1fr}
-.editando #izq,.editando #editar,.editando #calibrar,.editando #sonido,.editando #acordes{display:none}
+.editando #izq,.editando #editar,.editando #verpatrones,.editando #calibrar,.editando #sonido,.editando #acordes{display:none}
 .editando #caida{cursor:default}
 #orden{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}#orden span{flex:1;align-self:center;color:var(--tenue);font-size:14px}
+#patronfila{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}#patronfila>span{flex:1}
+#patron{max-width:280px}#pedalb.on{background:var(--marfil);color:var(--ebano)}
+#bloques button small{display:block;font-size:12px;font-weight:500;color:var(--der);overflow:hidden;text-overflow:ellipsis}#bloques button.on small{color:var(--ebano)}
 #franja{position:relative}#pista{position:absolute;left:8px;top:1px;margin:0;font-size:12px;line-height:18px;color:var(--tenue);pointer-events:none;z-index:1}
 #bloques{position:relative;display:flex;padding-top:20px;background:var(--ebano);cursor:crosshair;touch-action:none;overflow-x:auto;margin-bottom:6px;user-select:none;-webkit-user-select:none}
 #bloques button{height:52px;min-width:0;padding:0 9px;text-align:left;overflow:hidden;text-overflow:ellipsis;border-radius:0;border-left:2px solid var(--pano);background:var(--pano2);font-weight:600;font-size:16px;cursor:grab;touch-action:none}
@@ -76,6 +85,15 @@ dialog::backdrop{background:#060b0ad0}dialog h2{margin:0 0 4px}dialog p{margin:0
 #dlgcuerpo{display:flex;gap:22px}#lienzo{height:min(74vh,760px);touch-action:none;cursor:grab;background:#000}
 #dlglado{display:flex;flex-direction:column;gap:14px;width:290px}#dlglado label{display:flex;flex-direction:column;gap:4px}
 .pie{display:flex;gap:8px;margin-top:auto}
+#panel{width:min(980px,96vw);overflow:auto}
+.cabecera{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+#tempo{display:flex;flex-wrap:wrap;gap:10px;align-items:center}#tempo .rotulo{color:var(--tenue);margin-right:-4px}#notask button{background:var(--pano3)}#notask button.on{background:var(--marfil);color:var(--ebano)}
+#estado{margin:10px 0 14px}
+#detectados{list-style:none;margin:0;padding:0}#detectados li{display:flex;flex-wrap:wrap;gap:12px 22px;padding:14px 0;border-top:1px solid var(--pano3);align-items:flex-start}
+.grilla{display:grid;grid-auto-rows:16px;gap:2px;background:var(--ebano);padding:8px;max-width:100%;overflow-x:auto}
+.grilla i{background:var(--pano2);border-radius:2px}.grilla .D{background:var(--der)}.grilla .I{background:var(--izq)}.grilla .sigue{opacity:.3}
+.detalle{flex:1;min-width:280px}.detalle p{margin:0 0 10px}.detalle .linea{display:flex;flex-wrap:wrap;gap:8px}
+.detalle input{flex:1;min-width:160px;background:var(--ebano);border:1px solid var(--pano3);border-radius:3px;padding:5px 10px}
 #mensaje{position:fixed;left:50%;top:76px;transform:translateX(-50%);background:var(--marfil);color:var(--ebano);padding:10px 18px;max-width:80vw;border-radius:3px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}#mensaje.on{opacity:1}
 #soltar{position:fixed;inset:12px;border:3px dashed var(--fieltro);background:#0d1513ee;display:grid;place-items:center;font-size:28px;font-weight:600;z-index:8}
 @media(max-width:1180px){#cabeza{flex-wrap:wrap;gap:8px 18px}#acorde{min-width:150px;font-size:36px}}
