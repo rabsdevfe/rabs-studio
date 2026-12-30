@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReelPiano</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='4' fill='%2317352e'/><rect y='8' width='32' height='3' fill='%23d0303d'/><path d='M2 11h8v19H2zM12 11h8v19h-8zM22 11h8v19h-8z' fill='%23f3f6f4'/><path d='M8 11h6v11H8zM18 11h6v11h-6z' fill='%23101614'/></svg>">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header>
+  <button id="marca" title="Ir a la biblioteca">ReelPiano</button>
+  <form id="entrada">
+    <input id="url" type="text" inputmode="url" autocomplete="off" placeholder="Pegá el link de un reel de Instagram" aria-label="Link del reel">
+    <button class="fuerte">Analizar</button>
+    <button type="button" id="subir">Subir video</button>
+    <input id="archivo" type="file" accept="video/*" hidden>
+  </form>
+</header>
+
+<main id="biblioteca">
+  <div class="fila-titulo"><h1>Tus reels</h1><p id="cuenta"></p></div>
+  <div id="vacio" hidden>
+    <p>Todavía no hay ninguno. Pegá arriba el link de un reel donde se vean las manos y el teclado, o arrastrá un video a esta ventana.</p>
+  </div>
+  <ul id="lista"></ul>
+</main>
+
+<main id="taller" hidden>
+  <section id="izq">
+    <div id="cuadro"><video id="video" muted playsinline preload="auto"></video><canvas id="dedos"></canvas></div>
+    <label class="tilde"><input type="checkbox" id="verdedos" checked> Mostrar dedos sobre el video</label>
+    <div id="nota" aria-live="polite"></div>
+  </section>
+  <section id="der">
+    <div id="cabeza">
+      <div id="ahora"><span id="acorde"></span></div>
+      <div id="datos"><input id="titulo" aria-label="Nombre del reel" maxlength="80"><p id="tono"></p></div>
+      <div id="acciones">
+        <button id="calibrar">Ajustar teclado</button>
+        <label>Octava <select id="octava"><option value="2">+2</option><option value="1">+1</option><option value="0" selected>original</option><option value="-1">−1</option><option value="-2">−2</option></select></label>
+        <a id="midi" class="boton fuerte">Descargar MIDI</a>
+      </div>
+    </div>
+    <p id="aviso" hidden></p>
+    <canvas id="caida" tabindex="0" aria-label="Notas que caen hacia el teclado. Hacé clic en una para corregirla."></canvas>
+    <div id="tira">
+      <div id="acordes"></div>
+      <canvas id="mapa" aria-label="Vista completa. Clic para ir a un momento, arrastrar para repetir un tramo."></canvas>
+    </div>
+    <div id="mandos">
+      <button id="play" class="fuerte" title="Barra espaciadora">Reproducir</button>
+      <span id="reloj"></span>
+      <div class="grupo" id="vel" role="group" aria-label="Velocidad"></div>
+      <div class="grupo" role="group" aria-label="Sonido"><button data-son="reel" class="on">Audio del reel</button><button data-son="midi">Notas detectadas</button></div>
+      <div class="grupo manos" role="group" aria-label="Manos"><button data-mano="I" class="on">Izquierda</button><button data-mano="D" class="on">Derecha</button></div>
+      <button id="bucle" title="Tecla R">Repetir</button>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <h2>Ajustar teclado</h2>
+  <p>Elegí dos teclas negras bien separadas y llevá los cuatro puntos a sus extremos. Está bien cuando los nombres caen sobre sus teclas.</p>
+  <div id="dlgcuerpo">
+    <canvas id="lienzo"></canvas>
+    <div id="dlglado">
+      <label>Momento del video <input type="range" id="momento" min="0" step="0.033"></label>
+      <label>Tecla de la izquierda <select id="ka"></select></label>
+      <label>Tecla de la derecha <select id="kb"></select></label>
+      <p>La octava no importa: sale del sonido. Lo que sí importa es contar bien las teclas entre una y otra.</p>
+      <div class="pie"><button id="dlgno">Cancelar</button><button id="dlgsi" class="fuerte">Volver a analizar</button></div>
+    </div>
+  </div>
+</dialog>
+<div id="soltar" hidden>Soltá el video para analizarlo</div>
+<div id="mensaje" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

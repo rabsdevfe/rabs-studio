@@ -1,0 +1,14 @@
+mediapipe==0.10.21
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+protobuf==4.25.9
+scipy==1.17.1
+setuptools==80.10.2
+pretty-midi==0.2.11.post0
+torch==2.5.1
+torchaudio==2.5.1
+transkun==2.0.1
+pytest
+fastapi==0.115.6
+uvicorn==0.34.0
+python-multipart==0.0.20
