@@ -5,25 +5,30 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import chords, engine
+from . import chords, edicion, engine
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / 'proyectos'
 TRASH = DATA / '_papelera'
+EDITS = ROOT / 'ediciones'
+EDITS_TRASH = EDITS / '_papelera'
 PORT = 8377
 LINK = re.compile(r'^https?://(?:www\.)?instagram\.com/(?:[\w.]+/)?(?:p|reel|reels|tv)/([\w-]+)/?(?:\?.*)?$')
 DATA.mkdir(exist_ok=True)
+EDITS.mkdir(exist_ok=True)
 
 app = FastAPI()
 jobs: 'queue.Queue' = queue.Queue()
@@ -291,16 +296,19 @@ def quitar(pid: str):
     return {}
 
 
+def midi_response(data, title):
+    nm = re.sub(r'[^\w -]', '', title).strip() or 'reel'
+    return Response(data, media_type='audio/midi',
+                    headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(nm)}.mid"})
+
+
 @app.get('/api/proyectos/{pid}/midi')
 def midi(pid: str, octava: int = 0):
     out = folder(pid)
     P = read(out / 'proyecto.json')
     tmp = out / 'descarga.mid'
     engine.write_midi(P, tmp, max(-3, min(3, octava)))
-    nm = re.sub(r'[^\w -]', '', read(out / 'info.json')['title']).strip() or 'reel'
-    from urllib.parse import quote
-    return Response(tmp.read_bytes(), media_type='audio/midi',
-                    headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(nm)}.mid"})
+    return midi_response(tmp.read_bytes(), read(out / 'info.json')['title'])
 
 
 @app.get('/api/proyectos/{pid}/{f}')
@@ -308,6 +316,103 @@ def archivo(pid: str, f: str):
     if f not in ('video.mp4', 'audio.m4a', 'mini.jpg') or not (folder(pid) / f).exists():
         raise HTTPException(404)
     return FileResponse(DATA / pid / f)
+
+
+def edit_file(eid):
+    if not re.fullmatch(r'[\w-]{4,40}', eid) or not (EDITS / f'{eid}.json').is_file():
+        raise HTTPException(404, 'Esa copia no está en la biblioteca')
+    return EDITS / f'{eid}.json'
+
+
+def edit_view(E):
+    return dict(E, project=edicion.armar(E))
+
+
+def copy_title(pid, title):
+    """"<reel>, copia N" con el primer N libre entre las copias de ese reel."""
+    used = {E['title'] for E in map(read, EDITS.glob('*.json')) if E['source']['pid'] == pid}
+    n = 1
+    while True:
+        end = f', copia {n}'
+        t = title[:80 - len(end)] + end
+        if t not in used:
+            return t
+        n += 1
+
+
+@app.post('/api/proyectos/{pid}/copias')
+def copiar(pid: str):
+    out = folder(pid)
+    if summary(out)['status'] != 'listo':
+        raise HTTPException(409, 'Esperá a que termine el análisis para editar este reel')
+    with lock:
+        title = read(out / 'info.json')['title']
+        try:
+            E = edicion.crear(read(out / 'proyecto.json'))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        eid = time.strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:4]
+        write(EDITS / f'{eid}.json', dict(E, id=eid, title=copy_title(pid, title), created=time.time(),
+                                          source=dict(pid=pid, title=title)))
+    return dict(id=eid)
+
+
+@app.get('/api/ediciones')
+def ediciones():
+    ds = []
+    for p in EDITS.glob('*.json'):
+        E = read(p)
+        A = edicion.armar(E)
+        ds.append(dict(id=E['id'], title=E['title'], created=E['created'], source=E['source'], key=E['key']['name'],
+                       chords=[c['name'] for c in A['chords']], duration=A['duration']))
+    return sorted(ds, key=lambda d: -d['created'])
+
+
+@app.get('/api/ediciones/{eid}')
+def ver_edicion(eid: str):
+    return edit_view(read(edit_file(eid)))
+
+
+class Order(BaseModel):
+    order: list[str]
+
+
+@app.put('/api/ediciones/{eid}/orden')
+def reordenar(eid: str, b: Order):
+    with lock:
+        p = edit_file(eid)
+        try:
+            E = edicion.ordenar(read(p), b.order)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        write(p, E)
+    return edit_view(E)
+
+
+@app.put('/api/ediciones/{eid}/titulo')
+def renombrar_edicion(eid: str, b: Title):
+    with lock:
+        p = edit_file(eid)
+        write(p, dict(read(p), title=b.title))
+    return {}
+
+
+@app.get('/api/ediciones/{eid}/midi')
+def midi_edicion(eid: str, octava: int = 0):
+    E = read(edit_file(eid))
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d) / 'edicion.mid'
+        engine.write_midi(edicion.armar(E), tmp, max(-3, min(3, octava)))
+        return midi_response(tmp.read_bytes(), E['title'])
+
+
+@app.delete('/api/ediciones/{eid}')
+def quitar_edicion(eid: str):
+    with lock:
+        p = edit_file(eid)
+        EDITS_TRASH.mkdir(exist_ok=True)
+        shutil.move(str(p), str(EDITS_TRASH / p.name))
+    return {}
 
 
 app.mount('/', StaticFiles(directory=ROOT / 'web', html=True))
