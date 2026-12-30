@@ -151,10 +151,26 @@ def test_notas_iguales_pisadas_se_separan():
     assert ns[0]['end'] < ns[1]['start']
 
 
-@pytest.mark.parametrize('orden', [[], ['b1', 'b1'], ['b1', 'nada']])
+@pytest.mark.parametrize('orden', [[], ['b1', 'nada'], ['b1'] * (edicion.MAXIMO + 1)])
 def test_ordenes_invalidos(orden):
     with pytest.raises(ValueError):
         edicion.ordenar(edicion.crear(proyecto()), orden)
+
+
+def test_duplicar_repite_el_bloque_entero():
+    E = edicion.crear(proyecto())
+    b2 = E['blocks'][1]
+    A = con_orden(E, 'b1', 'b2', 'b2', 'b3', 'b4')
+    assert A['duration'] - edicion.armar(E)['duration'] == pytest.approx(b2['dur'])
+    assert [c['block'] for c in A['chords']] == ['b1', 'b2', 'b2', 'b3', 'b4']
+    assert len({n['id'] for n in A['notes']}) == len(A['notes'])
+    for c in A['chords'][1:3]:
+        dentro = [n for n in A['notes'] if c['start'] - 1e-6 <= n['start'] < c['end'] - 1e-6]
+        assert [n['start'] - c['start'] for n in dentro] == pytest.approx([n['start'] for n in b2['notes']])
+        assert [[n[k] for k in CAMPOS] for n in dentro] == [[n[k] for k in CAMPOS] for n in b2['notes']]
+    lim = A['chords'][1]['end']  # entre las dos copias hay un corte
+    assert not [n for n in A['notes'] if n['start'] < lim - 1e-6 and n['end'] > lim + 1e-6]
+    assert pedal_en(A, lim - .01) == 0
 
 
 def test_no_modifica_lo_que_recibe():

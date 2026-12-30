@@ -1,12 +1,14 @@
-"""Copias editables de un reel: bloques de acorde que se pueden reordenar y eliminar.
+"""Copias editables de un reel: bloques de acorde que se pueden reordenar, duplicar y eliminar.
 
 Funciones puras: no leen ni escriben archivos y no modifican lo que reciben.
-Los bloques nunca cambian; editar es solamente cambiar `order`.
+Los bloques nunca cambian; editar es solamente cambiar `order`,
+donde un bloque duplicado aparece más de una vez.
 """
 from . import chords
 
 VERSION = 1
 MARGEN = .04   # una nota puede adelantarse esto al acorde y seguir siendo suya
+MAXIMO = 500   # bloques en el orden, contando los duplicados
 MINIMO = .6    # un bloque más corto se une a su vecino
 SOLTAR = .02   # el pedal se levanta esto antes de un corte
 HUECO = .001   # separación entre dos notas iguales que se pisaban
@@ -78,11 +80,13 @@ def crear(P):
 
 
 def ordenar(E, order):
-    """Devuelve la edición con otro orden. Rechaza ids desconocidos, repetidos o una lista vacía."""
+    """Devuelve la edición con otro orden. Un id repetido es un bloque duplicado.
+
+    Rechaza ids desconocidos, una lista vacía o una más larga que MAXIMO."""
     if not order:
         raise ValueError('Tiene que quedar al menos un acorde')
-    if len(set(order)) != len(order):
-        raise ValueError('Hay un acorde repetido en el orden')
+    if len(order) > MAXIMO:
+        raise ValueError(f'Una copia puede tener hasta {MAXIMO} acordes')
     if set(order) - {b['id'] for b in E['blocks']}:
         raise ValueError('Hay un acorde que no es de esta copia')
     return dict(E, order=list(order))
