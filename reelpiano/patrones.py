@@ -130,7 +130,17 @@ def tempo(paso, largos):
         k = 3
     else:
         k = min((1, 2, 4), key=lambda k: abs(60 / (paso * k) - 90))
-    return round(60 / (paso * k)), k
+    return min(edicion.BPM[1], max(edicion.BPM[0], round(60 / (paso * k)))), k
+
+
+def estimar(E):
+    """BPM de una copia cuyo reel ya no está, según el pulso de sus bloques puestos en el orden original."""
+    ataques, t = [], 0.
+    for b in E['blocks']:
+        ataques += [t + n['start'] for n in b['notes']]
+        t += b['dur']
+    posibles = pulsos(ataques)
+    return tempo(posibles[0], [])[0] if posibles else 90
 
 
 def _patron(a, k):
@@ -165,7 +175,7 @@ def detectar(notas, acordes, k=None, paso=None):
             usados.append(dict(_acorde(ns, nombre, dur, paso), info=info))
     bpm, propuesto = tempo(paso, [a['largo'] / a['sub'] for a in usados if not a['entero']])
     if k:
-        bpm = round(60 / (paso * k))
+        bpm = min(edicion.BPM[1], max(edicion.BPM[0], round(60 / (paso * k))))
     k = k or propuesto
     familias = []
     for a in usados:

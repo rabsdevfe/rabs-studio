@@ -1,8 +1,9 @@
 """Copias editables de un reel: bloques de acorde que se pueden reordenar, duplicar y eliminar.
 
 Funciones puras: no leen ni escriben archivos y no modifican lo que reciben.
-Los bloques nunca cambian; editar es solamente cambiar `order`,
-donde un bloque duplicado aparece más de una vez.
+Los bloques nunca cambian; editar es cambiar `order`, donde un bloque duplicado aparece más de una vez,
+el tempo, el pedal y `applied`: una lista paralela a `order` con el patrón de cada posición, o None.
+Así cada aparición de un bloque tiene su propio patrón.
 """
 from . import chords
 
@@ -12,6 +13,9 @@ MAXIMO = 500   # bloques en el orden, contando los duplicados
 MINIMO = .6    # un bloque más corto se une a su vecino
 SOLTAR = .02   # el pedal se levanta esto antes de un corte
 HUECO = .001   # separación entre dos notas iguales que se pisaban
+BPM = 30, 240
+FUERZA = 72    # de las notas que salen de un patrón
+PISAR = .04    # el pedal de un bloque con patrón baja esto después de empezar
 
 
 def _agrupar(notas, acordes):
@@ -79,9 +83,16 @@ def crear(P):
     return dict(version=VERSION, key=dict(P['key']), blocks=bloques, initial=ids, order=list(ids))
 
 
-def ordenar(E, order):
-    """Devuelve la edición con otro orden. Un id repetido es un bloque duplicado.
+def completar(E, bpm):
+    """La copia con sus campos de tempo, pedal y patrones. A las de antes les faltan: `bpm` es el del reel."""
+    base = E.get('source_bpm', bpm)
+    return dict(dict(source_bpm=base, bpm=base, pedal=True, applied=[None] * len(E['order'])), **E)
 
+
+def ordenar(E, order, applied=None, bpm=None, pedal=None):
+    """Devuelve la edición con otro orden y, si se dan, otros patrones, tempo y pedal.
+
+    Un id repetido es un bloque duplicado. `applied` va en el mismo orden que `order`; si falta, no hay patrones.
     Rechaza ids desconocidos, una lista vacía o una más larga que MAXIMO."""
     if not order:
         raise ValueError('Tiene que quedar al menos un acorde')
@@ -89,7 +100,50 @@ def ordenar(E, order):
         raise ValueError(f'Una copia puede tener hasta {MAXIMO} acordes')
     if set(order) - {b['id'] for b in E['blocks']}:
         raise ValueError('Hay un acorde que no es de esta copia')
-    return dict(E, order=list(order))
+    if applied is not None and len(applied) != len(order):
+        raise ValueError('Los patrones no coinciden con los acordes')
+    if bpm is not None and not BPM[0] <= bpm <= BPM[1]:
+        raise ValueError(f'El BPM va de {BPM[0]} a {BPM[1]}')
+    d = dict(E, order=list(order))
+    if applied is not None or 'applied' in E:
+        d['applied'] = list(applied) if applied is not None else [None] * len(order)
+    if bpm is not None:
+        d['bpm'] = bpm
+    if pedal is not None:
+        d['pedal'] = pedal
+    return d
+
+
+def _voces(b, n):
+    """Las `n` alturas del bloque que va a tocar un patrón, de grave a aguda. Pueden faltar si no hay de dónde."""
+    ps = chords.voces(b['notes'], b['name'])
+    if len(ps) < 2:
+        ps = sorted({x['pitch'] for x in b['notes']})
+    if len(ps) >= n:  # la más grave, la más aguda y medias repartidas
+        return [ps[round(i * (len(ps) - 1) / max(1, n - 1))] for i in range(n)]
+    extra = []
+    # primero el bajo una octava abajo; después, las otras voces octavas arriba
+    for p in [ps[0] - 12] + [q + o for o in range(12, 96, 12) for q in ps[1:] + ps[:1]]:
+        if len(ps) + len(extra) < n and 21 <= p <= 108 and p not in ps and p not in extra:
+            extra.append(p)
+    return sorted(ps + extra)
+
+
+def _con_patron(b, patron, tiempos, seg):
+    """Las notas del bloque tocadas con el patrón, repetido hasta llenar `tiempos` y cortado ahí."""
+    alturas = _voces(b, patron['voices'])
+    dedos = {(n['pitch'], n['hand']): n['finger'] for n in b['notes'] if n['finger']}
+    notas, vuelta = {}, 0
+    while vuelta * patron['beats'] < tiempos - .001:
+        for h in patron['hits']:
+            en = vuelta * patron['beats'] + h['at']
+            if en < tiempos - .001:
+                p = alturas[min(h['voice'], len(alturas) - 1)]
+                notas[en, p] = dict(pitch=p, vel=FUERZA, hand=h['hand'], finger=dedos.get((p, h['hand'])),
+                                    conf=0, doubt=False, ghost=False,
+                                    start=en * seg, end=min(en + h['dur'], tiempos) * seg)
+        vuelta += 1
+    return list(notas.values())
 
 
 def _separar_iguales(notas):
@@ -103,25 +157,43 @@ def _separar_iguales(notas):
 
 
 def armar(E):
-    """Recorre `order` y devuelve la música resultante, con la forma que usa la pantalla."""
+    """Recorre `order` y devuelve la música resultante, con la forma que usa la pantalla.
+
+    Sin patrón, un bloque suena como en el reel, escalado al tempo de la copia. Con patrón dura tiempos
+    enteros, toca las notas del patrón y no deja que nada cruce sus límites."""
     por_id = {b['id']: b for b in E['blocks']}
     orden = [por_id[i] for i in E['order']]
+    patrones = E.get('applied') or [None] * len(orden)
+    origen = E.get('source_bpm')
+    bpm = E.get('bpm') or origen
+    escala = origen / bpm if origen else 1
     ultimo = len(E['blocks']) - 1
     notas, pedal, acordes = [], [], []
     tramo = []  # notas desde el último corte: las únicas que pueden cruzar el próximo
     t, pisado = 0., 0
     for i, b in enumerate(orden):
-        fin = t + b['dur']
-        for n in b['notes']:
+        patron = patrones[i]
+        if patron:
+            tiempos = max(1, round(b['dur'] * origen / 60))
+            dur = tiempos * 60 / bpm
+            suyas = _con_patron(b, patron, tiempos, 60 / bpm)
+            suyo = [[0., 0], [PISAR, 127], [dur - SOLTAR, 0]] if E.get('pedal', True) else [[0., 0]]
+        else:
+            dur = b['dur'] * escala
+            suyas = [dict(n, start=n['start'] * escala, end=n['end'] * escala) for n in b['notes']]
+            suyo = [[s * escala, v] for s, v in b['pedal']]
+        fin = t + dur
+        for n in suyas:
             tramo.append(dict(n, start=t + n['start'], end=t + n['end']))
-        for s, v in b['pedal']:
+        for s, v in suyo:
             if v != pisado:
                 pedal.append([t + s, v])
                 pisado = v
         acordes.append(dict(start=t, end=fin, name=b['name'], block=b['id']))
         sigue = orden[i + 1]['index'] if i + 1 < len(orden) else None
-        if sigue != b['index'] + 1:
-            if sigue is not None or b['index'] != ultimo:  # el final original se deja sonar entero
+        if patron or (sigue is not None and patrones[i + 1]) or sigue != b['index'] + 1:
+            # el final original se deja sonar entero
+            if patron or sigue is not None or b['index'] != ultimo:
                 for n in tramo:
                     n['end'] = min(n['end'], fin)
             corte = fin if sigue is None else fin - SOLTAR

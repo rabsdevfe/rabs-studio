@@ -3,7 +3,7 @@ import itertools
 
 import pytest
 
-from reelpiano import edicion
+from reelpiano import edicion, engine, patrones
 
 INICIO = .25
 CAMPOS = ('pitch', 'vel', 'hand', 'finger')
@@ -184,3 +184,141 @@ def test_no_modifica_lo_que_recibe():
     edicion.armar(E2)
     assert E == copia and E2 == copia2
     assert E['order'] == ['b1', 'b2', 'b3', 'b4']
+
+
+def patron(voces=4, tiempos=1., nombre='x', golpes=None):
+    """Por defecto, todas las voces en el tiempo y la más grave otra vez en la mitad."""
+    golpes = golpes if golpes is not None else [(v, 0.) for v in range(voces)] + [(0, .5)]
+    return dict(name=nombre, voices=voces, beats=tiempos, example=list(range(48, 48 + voces)),
+                hits=[dict(voice=v, at=a, dur=.5, hand='I' if v == 0 else 'D') for v, a in golpes])
+
+
+def copia(alturas=(48, 64, 67), nombre='C', dur=2., bpm=60):
+    ns = [nota(i, i * .01, 1.5, p, hand='I' if i == 0 else 'D', finger=i % 5 + 1) for i, p in enumerate(alturas)]
+    P = dict(notes=ns, chords=[dict(start=0., end=dur, name=nombre)], pedal=[], key=dict(name='', sharps=False))
+    E = edicion.crear(P)
+    E['blocks'][0]['dur'] = dur
+    return edicion.completar(E, bpm)
+
+
+def con_patron(E, p, **kw):
+    return edicion.armar(edicion.ordenar(E, E['order'], [p] * len(E['order']), **kw))
+
+
+@pytest.mark.parametrize('alturas, voces, esperado', [
+    ((48, 64, 67), 3, [48, 64, 67]),
+    ((48, 64, 67), 4, [36, 48, 64, 67]),            # el bajo una octava abajo
+    ((48, 64, 67), 6, [36, 48, 64, 67, 76, 79]),    # y después, otras voces arriba
+    ((48, 55, 64, 67), 3, [48, 64, 67]),            # sobran: quedan los extremos
+    ((48, 52, 55, 60, 64), 3, [48, 55, 64]),
+    ((48, 52, 55, 60, 64), 5, [48, 52, 55, 60, 64]),
+    ((36, 48, 52, 55, 60, 64, 67), 4, [36, 52, 60, 67]),
+    ((24, 64, 67), 4, [24, 64, 67, 76]),
+    ((21, 64, 67), 4, [21, 64, 67, 76]),            # no hay más abajo del piano
+])
+def test_las_voces_del_patron(alturas, voces, esperado):
+    A = con_patron(copia(alturas, 'C' if alturas[0] != 21 else 'Am7'), patron(voces))
+    primeras = [n for n in A['notes'] if n['start'] < .4]
+    assert sorted(n['pitch'] for n in primeras) == esperado
+    assert {n['vel'] for n in A['notes']} == {edicion.FUERZA}
+
+
+def test_las_notas_de_paso_no_son_voces():
+    assert sorted({n['pitch'] for n in con_patron(copia((48, 62, 64, 67)), patron(3))['notes']}) == [48, 64, 67]
+    assert sorted({n['pitch'] for n in con_patron(copia((49, 62), 'C'), patron(2))['notes']}) == [49, 62]
+
+
+def test_la_mano_es_del_patron_y_el_dedo_del_bloque():
+    A = con_patron(copia((48, 64, 67)), patron(4))
+    primeras = {n['pitch']: (n['hand'], n['finger']) for n in A['notes'] if n['start'] == 0}
+    assert primeras == {36: ('I', None), 48: ('D', None), 64: ('D', 2), 67: ('D', 3)}
+
+
+def test_repite_hasta_llenar_y_corta_en_el_limite():
+    p = patron(3, 1.5, golpes=[(0, 0.), (1, .5), (2, 1.)])
+    A = con_patron(copia(dur=4.4), p)  # 4 tiempos a 60
+    assert A['duration'] == 4
+    assert [(n['start'], n['pitch']) for n in A['notes']] == [
+        (0, 48), (.5, 64), (1, 67), (1.5, 48), (2, 64), (2.5, 67), (3, 48), (3.5, 64)]
+    largo = patron(3, 8., golpes=[(0, 0.)])
+    largo['hits'][0]['dur'] = 8.
+    assert [n['end'] for n in con_patron(copia(dur=2.), largo)['notes']] == [2]
+    assert con_patron(copia(dur=.3), p)['duration'] == 1  # nunca menos de un tiempo
+
+
+def test_a_otro_bpm_el_ritmo_es_el_mismo():
+    a, b = (con_patron(copia(), patron(3), bpm=x) for x in (60, 120))
+    assert b['duration'] == a['duration'] / 2
+    assert [(n['start'] / 2, n['pitch']) for n in a['notes']] == [(n['start'], n['pitch']) for n in b['notes']]
+
+
+def test_pedal_de_un_bloque_con_patron():
+    a = con_patron(copia(), patron(3))
+    assert a['pedal'] == [[.04, 127], [pytest.approx(1.98), 0]]
+    assert con_patron(copia(), patron(3), pedal=False)['pedal'] == []
+
+
+def test_un_bloque_con_patron_corta_lo_que_viene_y_lo_que_sigue():
+    E = edicion.completar(edicion.crear(proyecto()), 60)
+    A = edicion.armar(edicion.ordenar(E, E['order'], [None, patron(3), None, None]))
+    for c in A['chords'][:2]:
+        lim = c['end']
+        assert not [n for n in A['notes'] if n['start'] < lim - 1e-6 and n['end'] > lim + 1e-6]
+        assert pedal_en(A, lim - .01) == 0
+    tercero = A['chords'][2]['end']  # entre dos bloques sin patrón seguidos no hay corte
+    assert [n for n in A['notes'] if n['start'] < tercero - 1e-6 and n['end'] > tercero + .1]
+
+
+def test_un_patron_va_en_una_sola_aparicion_del_bloque():
+    E = edicion.completar(edicion.crear(proyecto()), 60)
+    A = edicion.armar(edicion.ordenar(E, ['b1', 'b1'], [None, patron(3)]))
+    a, b = ([n['vel'] for n in A['notes'] if c['start'] <= n['start'] < c['end']] for c in A['chords'])
+    assert a != b and set(b) == {edicion.FUERZA}
+
+
+def test_sin_patrones_y_al_tempo_original_no_cambia_nada():
+    E = edicion.ordenar(edicion.crear(proyecto()), ['b3', 'b1', 'b2', 'b2'])
+    assert edicion.armar(edicion.completar(E, 97)) == edicion.armar(E)
+
+
+def test_otro_tempo_escala_los_bloques_sin_patron():
+    E = edicion.completar(edicion.crear(proyecto()), 80)
+    a, b = edicion.armar(E), edicion.armar(edicion.ordenar(E, E['order'], E['applied'], bpm=160))
+    assert b['duration'] == pytest.approx(a['duration'] / 2)
+    assert [n['start'] * 2 for n in b['notes']] == pytest.approx([n['start'] for n in a['notes']])
+    assert [s * 2 for s, _ in b['pedal'][:3]] == pytest.approx([s for s, _ in a['pedal'][:3]])
+
+
+def test_una_copia_de_antes_abre_bien():
+    E = edicion.crear(proyecto())
+    assert not {'source_bpm', 'bpm', 'pedal', 'applied'} & set(E)
+    C = edicion.completar(E, 90)
+    assert (C['source_bpm'], C['bpm'], C['pedal'], C['applied']) == (90, 90, True, [None] * 4)
+    assert edicion.completar(dict(C, bpm=60), 120)['source_bpm'] == 90
+    assert patrones.estimar(E) in range(30, 241)
+
+
+@pytest.mark.parametrize('kw', [dict(applied=[None]), dict(bpm=29), dict(bpm=241)])
+def test_cambios_invalidos(kw):
+    E = edicion.crear(proyecto())
+    with pytest.raises(ValueError):
+        edicion.ordenar(E, E['order'], **kw)
+
+
+def test_aplicar_no_modifica_lo_que_recibe():
+    E, p = edicion.completar(edicion.crear(proyecto()), 60), patron(5)
+    antes = copy.deepcopy((E, p))
+    con_patron(E, p, bpm=100, pedal=False)
+    assert (E, p) == antes
+
+
+def test_el_midi_de_una_copia_lleva_su_bpm(tmp_path):
+    import pretty_midi
+    A = con_patron(copia(), patron(3), bpm=110)
+    engine.write_midi(A, tmp_path / 'c.mid', bpm=110)
+    engine.write_midi(A, tmp_path / 'r.mid')
+    c, r = (pretty_midi.PrettyMIDI(str(tmp_path / f)) for f in ('c.mid', 'r.mid'))
+    assert c.get_tempo_changes()[1][0] == pytest.approx(110, abs=.01)
+    assert r.get_tempo_changes()[1][0] == pytest.approx(120)
+    starts = sorted(n.start for i in c.instruments for n in i.notes)
+    assert starts == pytest.approx([n['start'] for n in A['notes']], abs=.005)

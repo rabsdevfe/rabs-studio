@@ -85,9 +85,9 @@ def _analyze(video, out, tmp, points, point_frame, progress):
     return P
 
 
-def write_midi(P, path, octave=0):
+def write_midi(P, path, octave=0, bpm=None):
     import pretty_midi as pm
-    m = pm.PrettyMIDI()
+    m = pm.PrettyMIDI(initial_tempo=bpm) if bpm else pm.PrettyMIDI()
     for side, nm in (('D', 'Mano derecha'), ('I', 'Mano izquierda')):
         ns = [n for n in P['notes'] if n['hand'] == side and not n.get('ghost')]
         if not ns:
