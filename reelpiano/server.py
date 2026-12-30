@@ -13,18 +13,19 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from . import chords, edicion, engine
+from . import chords, edicion, engine, patrones
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / 'proyectos'
 TRASH = DATA / '_papelera'
 EDITS = ROOT / 'ediciones'
 EDITS_TRASH = EDITS / '_papelera'
+PATRONES = ROOT / 'patrones'
 PORT = 8377
 LINK = re.compile(r'^https?://(?:www\.)?instagram\.com/(?:[\w.]+/)?(?:p|reel|reels|tv)/([\w-]+)/?(?:\?.*)?$')
 DATA.mkdir(exist_ok=True)
@@ -44,7 +45,8 @@ async def solo_local(req: Request, call_next):
     if req.headers.get('host') not in ok or (origin and origin.split('://')[-1] not in ok):
         return JSONResponse({'detail': 'Pedido no permitido'}, 403)
     r = await call_next(req)
-    if not req.url.path.startswith('/api/proyectos/') or req.url.path.count('/') == 3:
+    ruta = req.url.path
+    if not ruta.startswith('/api/proyectos/') or ruta.count('/') == 3 or ruta.endswith('/patrones'):
         r.headers['Cache-Control'] = 'no-store'
     return r
 
@@ -311,6 +313,120 @@ def midi(pid: str, octava: int = 0):
     return midi_response(tmp.read_bytes(), read(out / 'info.json')['title'])
 
 
+def analizado(pid):
+    out = folder(pid)
+    if summary(out)['status'] != 'listo':
+        raise HTTPException(409, 'Esperá a que termine el análisis de este reel')
+    return out
+
+
+def confirmado(out):
+    p = out / 'tempo.json'
+    return read(p) if p.exists() else None
+
+
+def detectar(out, paso=None):
+    """Patrones del reel con el tempo confirmado, si lo hay y no se pide otro pulso."""
+    P, T = read(out / 'proyecto.json'), confirmado(out)
+    detectar = lambda paso, k: patrones.detectar(P['notes'], P['chords'], k=k, paso=paso)
+    if T and paso is not None:
+        guardado = T.get('step') or detectar(None, None)['step']
+        if abs(paso - guardado) > 1e-6:
+            T = None
+    D = detectar(T.get('step') if T else paso, T['k'] if T else None)
+    tempo = dict(bpm=T['bpm'] if T else D['bpm'], k=D['k'], step=D['step'], confirmed=bool(T))
+    return dict(tempo=tempo, pulses=D['pulses'], patterns=D['patterns'], skipped=D['skipped'])
+
+
+def bpm_del_reel(pid):
+    """BPM confirmado del reel o, si falta, el propuesto. None si el reel ya no está."""
+    out = DATA / pid
+    if not (out / 'proyecto.json').exists():
+        return None
+    T = confirmado(out)
+    return T['bpm'] if T else detectar(out)['tempo']['bpm'] or 90
+
+
+@app.get('/api/proyectos/{pid}/patrones')
+def ver_patrones(pid: str, paso: float | None = Query(None, ge=.1, le=1)):
+    return detectar(analizado(pid), paso)
+
+
+class Tempo(BaseModel):
+    bpm: float = Field(ge=edicion.BPM[0], le=edicion.BPM[1])
+    k: int = Field(ge=1, le=4)
+    step: float | None = Field(None, ge=.1, le=1)
+
+
+@app.put('/api/proyectos/{pid}/tempo')
+def confirmar_tempo(pid: str, b: Tempo):
+    out = analizado(pid)
+    with lock:
+        write(out / 'tempo.json', b.model_dump(exclude_none=True))
+    return {}
+
+
+def pattern_file(mid):
+    if not re.fullmatch(r'[\w-]{4,40}', mid) or not (PATRONES / f'{mid}.json').is_file():
+        raise HTTPException(404, 'Ese patrón no está en la biblioteca')
+    return PATRONES / f'{mid}.json'
+
+
+@app.get('/api/patrones')
+def biblioteca_patrones():
+    ds = [read(p) for p in PATRONES.glob('*.json')]
+    for d in ds:  # para escucharlo al tempo de su reel; no se guarda
+        T = confirmado(DATA / d['source']['pid'])
+        d['bpm'] = T['bpm'] if T else 90
+    return sorted(ds, key=lambda d: -d['created'])
+
+
+class NewPattern(BaseModel):
+    pid: str
+    chord: int  # posición del primer acorde del patrón, como la da la detección
+    name: str = Field(min_length=1, max_length=80)
+
+
+@app.post('/api/patrones')
+def guardar_patron(b: NewPattern):
+    out = analizado(b.pid)
+    if not confirmado(out):
+        raise HTTPException(409, 'Confirmá el tempo del reel antes de guardar un patrón')
+    p = next((p for p in detectar(out)['patterns'] if p['chord']['index'] == b.chord), None)
+    if not p:
+        raise HTTPException(404, 'Ese patrón ya no está en el reel')
+    mid = time.strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:4]
+    d = dict(version=1, id=mid, name=b.name, created=time.time(),
+             source=dict(pid=b.pid, title=read(out / 'info.json')['title'], chord=p['chord']['name']),
+             **{k: p[k] for k in ('voices', 'beats', 'hits', 'example')})
+    with lock:
+        PATRONES.mkdir(exist_ok=True)
+        write(PATRONES / f'{mid}.json', d)
+    return d
+
+
+class Name(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+@app.put('/api/patrones/{mid}')
+def renombrar_patron(mid: str, b: Name):
+    with lock:
+        p = pattern_file(mid)
+        write(p, dict(read(p), name=b.name))
+    return {}
+
+
+@app.delete('/api/patrones/{mid}')
+def quitar_patron(mid: str):
+    with lock:
+        p = pattern_file(mid)
+        trash = PATRONES / '_papelera'
+        trash.mkdir(exist_ok=True)
+        shutil.move(str(p), str(trash / p.name))
+    return {}
+
+
 @app.get('/api/proyectos/{pid}/{f}')
 def archivo(pid: str, f: str):
     if f not in ('video.mp4', 'audio.m4a', 'mini.jpg') or not (folder(pid) / f).exists():
@@ -324,7 +440,14 @@ def edit_file(eid):
     return EDITS / f'{eid}.json'
 
 
+def completar(E):
+    """Las copias de antes no tienen tempo: usan el del reel o, si ya no está, el que se estima de sus bloques."""
+    bpm = E.get('source_bpm') or bpm_del_reel(E['source']['pid']) or patrones.estimar(E)
+    return edicion.completar(E, bpm)
+
+
 def edit_view(E):
+    E = completar(E)
     return dict(E, project=edicion.armar(E))
 
 
@@ -352,6 +475,7 @@ def copiar(pid: str):
         except ValueError as e:
             raise HTTPException(400, str(e))
         eid = time.strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:4]
+        E = edicion.completar(E, bpm_del_reel(pid))
         write(EDITS / f'{eid}.json', dict(E, id=eid, title=copy_title(pid, title), created=time.time(),
                                           source=dict(pid=pid, title=title)))
     return dict(id=eid)
@@ -373,20 +497,65 @@ def ver_edicion(eid: str):
     return edit_view(read(edit_file(eid)))
 
 
-class Order(BaseModel):
+class Hit(BaseModel):
+    voice: int = Field(ge=0)
+    at: float = Field(ge=0, allow_inf_nan=False)
+    dur: float = Field(gt=0, le=512)
+    hand: str = Field(pattern='^[DI]$')
+
+
+class Pattern(BaseModel):
+    """Un patrón completo: la copia guarda el suyo, así no depende de la biblioteca."""
+    version: int = 1
+    id: str = Field('', max_length=40)
+    name: str = Field(min_length=1, max_length=80)
+    created: float = Field(0, allow_inf_nan=False)
+    source: dict = {}
+    voices: int = Field(ge=1, le=24)
+    beats: float = Field(ge=.08, le=512)
+    hits: list[Hit] = Field(min_length=1, max_length=512)
+    example: list[int] = Field(max_length=24)
+
+    @model_validator(mode='after')
+    def dentro(self):
+        if any(h.voice >= self.voices or h.at >= self.beats for h in self.hits):
+            raise ValueError('El patrón tiene golpes fuera de sus voces o de su largo')
+        return self
+
+
+class Changes(BaseModel):
     order: list[str]
+    applied: list[Pattern | None] = Field(max_length=edicion.MAXIMO)
+    bpm: float = Field(ge=edicion.BPM[0], le=edicion.BPM[1])
+    pedal: bool
 
 
-@app.put('/api/ediciones/{eid}/orden')
-def reordenar(eid: str, b: Order):
+@app.put('/api/ediciones/{eid}')
+def cambiar_edicion(eid: str, b: Changes):
     with lock:
         p = edit_file(eid)
+        applied = [x.model_dump() if x else None for x in b.applied]
         try:
-            E = edicion.ordenar(read(p), b.order)
+            E = edicion.ordenar(completar(read(p)), b.order, applied, b.bpm, b.pedal)
         except ValueError as e:
             raise HTTPException(400, str(e))
         write(p, E)
     return edit_view(E)
+
+
+class Trial(BaseModel):
+    index: int = Field(ge=0)
+    pattern: Pattern
+    bpm: float = Field(ge=edicion.BPM[0], le=edicion.BPM[1])
+
+
+@app.post('/api/ediciones/{eid}/prueba')
+def probar_patron(eid: str, b: Trial):
+    """Cómo sonaría un acorde de la copia con un patrón. No guarda nada."""
+    E = completar(read(edit_file(eid)))
+    if b.index >= len(E['order']):
+        raise HTTPException(400, 'Ese acorde no está en la copia')
+    return edicion.armar(dict(E, order=[E['order'][b.index]], applied=[b.pattern.model_dump()], bpm=b.bpm))
 
 
 @app.put('/api/ediciones/{eid}/titulo')
@@ -399,10 +568,10 @@ def renombrar_edicion(eid: str, b: Title):
 
 @app.get('/api/ediciones/{eid}/midi')
 def midi_edicion(eid: str, octava: int = 0):
-    E = read(edit_file(eid))
+    E = completar(read(edit_file(eid)))
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d) / 'edicion.mid'
-        engine.write_midi(edicion.armar(E), tmp, max(-3, min(3, octava)))
+        engine.write_midi(edicion.armar(E), tmp, max(-3, min(3, octava)), E['bpm'])
         return midi_response(tmp.read_bytes(), E['title'])
 
 

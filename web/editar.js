@@ -60,9 +60,10 @@ function aplicar(f, alGuardar = antes => { hechos.push(antes); rehechos = []; })
   cola = cola.then(async () => {
     if (E !== de) return; const c = f(); if (!c) return;
     try {
-      const antes = {order: E.order, sel: elegidos}, r = await api(`ediciones/${E.id}/orden`, {method: 'PUT', json: {order: c.order}}); if (E !== de) return;
+      const antes = {order: E.order, sel: elegidos}, applied = c.src ? c.src.map(i => E.applied[i]) : c.applied ?? c.order.map(() => null);
+      const r = await api(`ediciones/${E.id}`, {method: 'PUT', json: {order: c.order, applied, bpm: E.bpm, pedal: E.pedal}}); if (E !== de) return;
       const rep = bucle ? P.chords.findIndex(x => x.start === bucle[0] && x.end === bucle[1]) : -1;
-      pausar(); E.order = r.order; P = r.project; alGuardar(antes);
+      pausar(); E.order = r.order; E.applied = r.applied; P = r.project; alGuardar(antes);
       const b = rep < 0 ? null : P.chords[c.src ? c.src.indexOf(rep) : r.order.indexOf(antes.order[rep])];
       bucle = b ? [b.start, b.end] : null; if (!b) ponerBucle(false);
       elegidos = c.sel.filter(i => i < r.order.length); ancla = elegidos[0] ?? 0; ir(elegidos.length ? P.chords[ancla].start : reloj.t);
