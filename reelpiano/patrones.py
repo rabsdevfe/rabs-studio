@@ -8,26 +8,25 @@ from fractions import Fraction
 
 import numpy as np
 
-from . import chords, edicion
+from . import edicion
+from .chords import voces
 
 PASOS = np.geomspace(.12, .8, 600)  # pasos que se prueban, en segundos
 VENTANA, SALTO = 6., 3.
 CERCA = .9        # entre los pulsos casi tan buenos como el mejor gana el más largo
+OTRO, OTROS = .7, 5  # qué otros pulsos se ofrecen, y cuántos como máximo
 HOLGURA = .06     # cuánto puede alejarse el paso de un acorde del paso del reel
 TOLERANCIA = .10  # error medio, en pasos, a partir del cual se prueba subdividir
 MEJORA = .6       # subdividir vale si el error queda por debajo de esta fracción
 F1 = .80
 ENTERO = 16       # pasos como máximo cuando se usa el acorde entero
 CORTO = .6
-_RAICES = dict({n: i for i, n in enumerate(chords.NAMES)},
-               **{s: chords.NAMES.index(b) for b, s in chords.SHARPS.items()})
 
-
-def pulso(inicios):
-    """Paso de la grilla del reel, en segundos, según dónde caen los ataques."""
+def pulsos(inicios):
+    """Pasos de grilla posibles, en segundos, según dónde caen los ataques: primero el automático."""
     t = np.sort(np.asarray(inicios, float))
     if len(t) < 2:
-        return None
+        return []
     suma, total = np.zeros(len(PASOS)), 0
     for a in np.arange(t[0], t[-1] + 1e-9, SALTO):
         v = t[(t >= a) & (t < a + VENTANA)]
@@ -35,8 +34,11 @@ def pulso(inicios):
             suma += len(v) * np.abs(np.exp(2j * np.pi * v[:, None] / PASOS).mean(0))
             total += len(v)
     r = suma / total
-    picos = [i for i in range(1, len(r) - 1) if r[i - 1] < r[i] >= r[i + 1] and r[i] >= CERCA * r.max()]
-    return float(PASOS[picos[-1] if picos else r.argmax()])
+    picos = [i for i in range(1, len(r) - 1) if r[i - 1] < r[i] >= r[i + 1]]
+    casi = [i for i in picos if r[i] >= CERCA * r.max()]
+    auto = casi[-1] if casi else int(r.argmax())
+    otros = sorted((i for i in picos if i != auto and r[i] >= OTRO * r.max()), key=lambda i: -r[i])
+    return [float(PASOS[i]) for i in [auto] + otros[:OTROS]]
 
 
 def _grilla(t, paso):
@@ -56,22 +58,6 @@ def _ajustar(t, paso):
         return (1,) + base
     mejor = min(((d,) + _grilla(t, paso / d) for d in (2, 3)), key=lambda g: g[3])
     return mejor if mejor[3] < MEJORA * base[2] else (1,) + base
-
-
-def _del_acorde(nombre):
-    """Clases de altura del acorde según su nombre, o None si no se reconoce."""
-    cuerpo, _, bajo = nombre.partition('/')
-    n = 2 if cuerpo[1:2] in ('#', 'b') else 1
-    raiz, tipo = _RAICES.get(cuerpo[:n]), chords.QUAL.get(cuerpo[n:])
-    if raiz is None or tipo is None:
-        return None
-    return {(raiz + x) % 12 for x in tipo} | ({_RAICES[bajo]} if bajo in _RAICES else set())
-
-
-def voces(notas, nombre):
-    """Alturas del acorde de grave a aguda, sin las notas de paso (ajenas al acorde y tocadas una vez)."""
-    dentro, veces = _del_acorde(nombre), Counter(n['pitch'] for n in notas)
-    return sorted(p for p, v in veces.items() if v > 1 or dentro is None or p % 12 in dentro)
 
 
 def _f1(celda, golpes, pasos):
@@ -110,6 +96,9 @@ def _acorde(notas, nombre, dur, paso):
         ns = [n for w, j, n in golpes if w == v and (j == i if entero else j % largo == i)]
         dura = max(1, round(float(np.median([(n['end'] - n['start']) / p for n in ns]))))
         detalle[v, i] = dura, Counter(n['hand'] for n in ns).most_common(1)[0][0]
+    suenan = sorted({v for v, _ in detalle})  # las voces que el patrón nunca toca no cuentan
+    detalle = {(suenan.index(v), i): x for (v, i), x in detalle.items()}
+    alturas = [alturas[v] for v in suenan]
     return dict(alturas=alturas, sub=d, largo=largo, golpes=detalle, f1=f, entero=entero, error=error)
 
 
@@ -153,15 +142,16 @@ def _patron(a, k):
     return dict(voices=len(a['alturas']), beats=t(a['largo']), hits=hits, example=a['alturas'])
 
 
-def detectar(notas, acordes, k=None):
+def detectar(notas, acordes, k=None, paso=None):
     """Detecta los patrones de un reel a partir de sus notas y acordes analizados.
 
-    `k` son los pasos por tiempo confirmados por el usuario; si falta, se propone.
+    `k` son los pasos por tiempo confirmados por el usuario y `paso` el pulso que eligió; si faltan, se proponen.
     Devuelve el paso en segundos, bpm, k, los patrones del más al menos frecuente y los acordes ignorados."""
     notas = sorted((n for n in notas if not n.get('ghost')), key=lambda n: n['start'])
-    paso = pulso([n['start'] for n in notas])
+    posibles = pulsos([n['start'] for n in notas])
+    paso = paso or (posibles[0] if posibles else None)
     if not paso:
-        return dict(step=None, bpm=None, k=None, patterns=[], skipped=[])
+        return dict(step=None, pulses=[], bpm=None, k=None, patterns=[], skipped=[])
     grupos = edicion._agrupar(notas, sorted(acordes, key=lambda c: c['start']))
     usados, ignorados = [], []
     for i, (nombre, ns) in enumerate(grupos):
@@ -189,7 +179,7 @@ def detectar(notas, acordes, k=None):
         formas = Counter(_forma(a) for a in f)
         a = max(f, key=lambda a: formas[_forma(a)])  # la variante más repetida
         patrones.append(dict(
-            _patron(a, k), whole=a['entero'], sub=a['sub'], cell=a['largo'], f1=round(a['f1'], 3),
+            _patron(a, k), chord=a['info'], whole=a['entero'], sub=a['sub'], cell=a['largo'], f1=round(a['f1'], 3),
             chords=[dict(x['info'], f1=round(x['f1'], 3), sub=x['sub'], whole=x['entero'],
                          error=round(x['error'], 3)) for x in f]))
-    return dict(step=paso, bpm=bpm, k=k, patterns=patrones, skipped=ignorados)
+    return dict(step=paso, pulses=posibles, bpm=bpm, k=k, patterns=patrones, skipped=ignorados)

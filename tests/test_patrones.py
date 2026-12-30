@@ -92,6 +92,24 @@ def test_los_ataques_que_no_caen_en_el_pulso_subdividen_el_paso():
     assert sorted(c['sub'] for p in D['patterns'] for c in p['chords']) == [1, 2]
 
 
+def test_las_voces_que_el_patron_nunca_toca_se_quitan():
+    con_grave = (43,) + C
+    otra = [[1, 3, 5], [2, 4]]
+    ns = tocar(CELULA, .2, 8) + tocar(otra, .2, 8, alturas=con_grave, desde=3.45)
+    ns.append(dict(ns[0], pitch=43, start=4.05, end=4.2))  # suena una sola vez
+    D = patrones.detectar(ns, [acorde('C', .25, 3.45), acorde('C', 3.45, 6.65)])
+    p, = D['patterns']
+    assert p['voices'] == 5 and len(p['chords']) == 2 and forma(p, 4) == esperada(CELULA)
+
+
+def test_ofrece_otros_pulsos_y_acepta_el_elegido():
+    ns, A = tocar(CELULA, .2, 16), [acorde('C', .25, 6.65)]
+    D = patrones.detectar(ns, A)
+    assert D['pulses'][0] == D['step'] and len(D['pulses']) == len(set(D['pulses'])) <= 6
+    E = patrones.detectar(ns, A, paso=.1)
+    assert E['step'] == .1 and E['pulses'] == D['pulses'] and E['patterns'][0]['cell'] == 4
+
+
 def test_descarta_las_notas_de_paso():
     ns = [dict(pitch=p) for p in (48, 52, 55, 62, 65, 65)]
     assert patrones.voces(ns, 'C') == [48, 52, 55, 65]  # el re suena una vez; el fa, dos

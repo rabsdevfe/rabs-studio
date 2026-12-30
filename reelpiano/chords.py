@@ -1,3 +1,5 @@
+from collections import Counter
+
 import numpy as np
 
 NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
@@ -12,6 +14,26 @@ _IN = np.array([[p in S for p in range(12)] for _, _, S in _T], float)
 _ROOT = np.array([q for q, _, _ in _T])
 _LEN = _IN.sum(1)
 _THIRD = np.array(['sus' not in k for _, k, _ in _T])
+
+
+_RAICES = dict({n: i for i, n in enumerate(NAMES)},
+               **{s: NAMES.index(b) for b, s in {'Db': 'C#', 'Eb': 'D#', 'Ab': 'G#', 'Bb': 'A#'}.items()})
+
+
+def _del_acorde(nombre):
+    """Clases de altura del acorde según su nombre, o None si no se reconoce."""
+    cuerpo, _, bajo = nombre.partition('/')
+    n = 2 if cuerpo[1:2] in ('#', 'b') else 1
+    raiz, tipo = _RAICES.get(cuerpo[:n]), QUAL.get(cuerpo[n:])
+    if raiz is None or tipo is None:
+        return None
+    return {(raiz + x) % 12 for x in tipo} | ({_RAICES[bajo]} if bajo in _RAICES else set())
+
+
+def voces(notas, nombre):
+    """Alturas del acorde de grave a aguda, sin las notas de paso (ajenas al acorde y tocadas una vez)."""
+    dentro, veces = _del_acorde(nombre), Counter(n['pitch'] for n in notas)
+    return sorted(p for p, v in veces.items() if v > 1 or dentro is None or p % 12 in dentro)
 
 
 def name(weights, bass):
