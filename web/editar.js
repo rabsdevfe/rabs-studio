@@ -1,9 +1,9 @@
 'use strict';
-/* Pantalla "Editar": reordena y elimina los acordes de una copia. Nunca escribe sobre el reel original.
+/* Pantalla "Editar": reordena, duplica y elimina los acordes de una copia. Nunca escribe sobre el reel original.
    Comparte con app.js el dibujo y el sonido: mientras E existe, P es la música ya armada de la copia. */
-let marcha = false, elegido = null, hechos = [], rehechos = [], cola = Promise.resolve(), arrastre = null;
+// elegidos: posiciones en E.order, de menor a mayor. No sirven los ids: un bloque duplicado repite el suyo.
+let marcha = false, elegidos = [], ancla = 0, hechos = [], rehechos = [], cola = Promise.resolve(), arrastre = null;
 const ANCHO_MIN = 76, PPS_MIN = 28;
-const bloque = id => P.chords.find(c => c.block === id);
 
 /* ---------- biblioteca ---------- */
 async function listarCopias() {
@@ -31,7 +31,7 @@ async function abrirEdicion(id, vigente) {
   if (!vigente()) return;
   pausar(); if ($('#dlg').open) $('#dlg').close();
   E = info = d; P = d.project; sel = null; undo = []; bucle = null; ponerBucle(false);
-  elegido = null; hechos = []; rehechos = []; reloj.t = 0;
+  elegidos = []; hechos = []; rehechos = []; reloj.t = 0;
   $('#biblioteca').hidden = true; $('#taller').hidden = false; $('#taller').classList.add('editando'); clearTimeout(sondeo);
   $('#editor').hidden = false; $('#aviso').hidden = true; $('#titulo').value = d.title; $('#titulo').setAttribute('aria-label', 'Nombre de la copia');
   const todas = d.blocks.flatMap(b => b.notes);
@@ -40,7 +40,7 @@ async function abrirEdicion(id, vigente) {
 }
 function cerrarEdicion() {
   if (!E) return;
-  pausar(); soltarArrastre(); E = P = null; elegido = null; bucle = null; ponerBucle(false);
+  pausar(); soltarArrastre(); E = P = null; elegidos = []; bucle = null; ponerBucle(false);
   $('#taller').hidden = true; $('#taller').classList.remove('editando'); $('#editor').hidden = true; $('#titulo').setAttribute('aria-label', 'Nombre del reel');
 }
 
@@ -52,94 +52,127 @@ async function tocarEdicion() {
 document.addEventListener('visibilitychange', () => { if (E && document.hidden) pausar(); }); // oculta, la pestaña no puede programar notas
 
 /* ---------- cambios de orden ---------- */
-// f mira E.order y devuelve {order, sel}, o null si no hay nada que hacer. Van en fila: cada uno parte del anterior ya guardado.
+// f devuelve {order, sel} y, si puede, src: de qué posición sale cada bloque. Devuelve null si no hay nada que hacer.
+// Van en fila: cada cambio parte del anterior ya guardado, por eso f lee E.order y elegidos recién al ejecutarse.
 function aplicar(f, alGuardar = antes => { hechos.push(antes); rehechos = []; }) {
   const de = E; if (!de) return;
   pausar();
   cola = cola.then(async () => {
     if (E !== de) return; const c = f(); if (!c) return;
     try {
-      const antes = E.order, r = await api(`ediciones/${E.id}/orden`, {method: 'PUT', json: {order: c.order}}); if (E !== de) return;
-      const rep = bucle && P.chords.find(x => x.start === bucle[0] && x.end === bucle[1])?.block;
+      const antes = {order: E.order, sel: elegidos}, r = await api(`ediciones/${E.id}/orden`, {method: 'PUT', json: {order: c.order}}); if (E !== de) return;
+      const rep = bucle ? P.chords.findIndex(x => x.start === bucle[0] && x.end === bucle[1]) : -1;
       pausar(); E.order = r.order; P = r.project; alGuardar(antes);
-      const b = rep && bloque(rep); bucle = b ? [b.start, b.end] : null; if (!b) ponerBucle(false);
-      elegido = bloque(c.sel) ? c.sel : null; ir(elegido ? bloque(elegido).start : reloj.t);
+      const b = rep < 0 ? null : P.chords[c.src ? c.src.indexOf(rep) : r.order.indexOf(antes.order[rep])];
+      bucle = b ? [b.start, b.end] : null; if (!b) ponerBucle(false);
+      elegidos = c.sel.filter(i => i < r.order.length); ancla = elegidos[0] ?? 0; ir(elegidos.length ? P.chords[ancla].start : reloj.t);
     } catch (e) { if (E === de) decir('No se guardó el cambio, así que el orden queda como estaba. ' + e.message, 7000); }
     if (E === de) mostrarEdicion();
   });
 }
-function llevar(id, destino) { // destino: posición entre bloques, contada antes de sacar el que se mueve
-  aplicar(() => { const o = E.order, i = o.indexOf(id), k = destino(i, o.length); if (i < 0 || k < 0 || k > o.length || k === i || k === i + 1) return null;
-    const n = o.filter(x => x !== id); n.splice(k > i ? k - 1 : k, 0, id); return {order: n, sel: id}; });
+const desdeSrc = (src, sel) => ({src, sel, order: src.map(i => E.order[i])});
+const posiciones = () => E.order.map((_, i) => i);
+const igual = src => src.every((x, i) => x === i);
+function correr(d) { // cada elegido avanza un lugar; los que chocan con el borde se quedan
+  const src = posiciones(), si = new Set(elegidos), sel = [];
+  for (const i of d < 0 ? elegidos : [...elegidos].reverse()) { const j = i + d;
+    if (j < 0 || j >= src.length || si.has(j)) { sel.push(i); continue; }
+    [src[i], src[j]] = [src[j], src[i]]; si.delete(i); si.add(j); sel.push(j); }
+  return igual(src) ? null : desdeSrc(src, sel.sort((a, b) => a - b));
 }
-const mover = d => { if (elegido) llevar(elegido, i => d < 0 ? i - 1 : i + 2); };
-function eliminar() {
-  if (!elegido) return;
-  aplicar(() => { const o = E.order, id = elegido, i = o.indexOf(id); if (i < 0) return null; if (o.length === 1) { decir('Tiene que quedar al menos un acorde'); return null; }
-    const n = o.filter(x => x !== id); return {order: n, sel: n[Math.min(i, n.length - 1)]}; });
+function juntarEn(sel, k) { // lleva los elegidos, juntos, a la posición k contada antes de sacarlos
+  const resto = posiciones().filter(i => !sel.includes(i)), c = resto.filter(i => i < k).length, src = [...resto.slice(0, c), ...sel, ...resto.slice(c)];
+  return igual(src) ? null : desdeSrc(src, sel.map((_, i) => c + i));
 }
-function volverA(de, a) { aplicar(() => de.length ? {order: de.at(-1), sel: elegido} : null, antes => { de.pop(); a.push(antes); }); }
+const mover = d => aplicar(() => correr(d));
+const duplicar = () => aplicar(() => { if (!elegidos.length) return null; const k = elegidos.at(-1) + 1, p = posiciones();
+  return desdeSrc([...p.slice(0, k), ...elegidos, ...p.slice(k)], elegidos.map((_, i) => k + i)); });
+const eliminar = () => aplicar(() => { if (!elegidos.length) return null; const src = posiciones().filter(i => !elegidos.includes(i));
+  if (!src.length) { decir('Tiene que quedar al menos un acorde'); return null; }
+  return desdeSrc(src, [Math.min(elegidos[0], src.length - 1)]); });
+const volverA = (de, a) => aplicar(() => de.at(-1) || null, antes => { de.pop(); a.push(antes); });
 const deshacerOrden = () => volverA(hechos, rehechos), rehacerOrden = () => volverA(rehechos, hechos);
 const mismo = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
-$('#moverizq').onclick = () => mover(-1); $('#moverder').onclick = () => mover(1); $('#eliminar').onclick = eliminar;
+$('#moverizq').onclick = () => mover(-1); $('#moverder').onclick = () => mover(1); $('#duplicar').onclick = duplicar; $('#eliminar').onclick = eliminar;
 $('#deshacer').onclick = deshacerOrden; $('#rehacer').onclick = rehacerOrden;
-$('#inicial').onclick = () => aplicar(() => mismo(E.order, E.initial) ? null : {order: E.initial, sel: elegido});
+$('#inicial').onclick = () => aplicar(() => mismo(E.order, E.initial) ? null : {order: E.initial, sel: []});
 
 /* ---------- bloques ---------- */
+const botones = () => $$('#bloques button');
 function mostrarEdicion() {
   soltarArrastre(); sostener();
   $('#tono').textContent = `${P.key.name ? P.key.name + '. ' : ''}${P.notes.length} notas. Copia de ${E.source.title}`;
   const foco = $('#bloques').contains(document.activeElement);
   $('#bloques').replaceChildren(...P.chords.map(c => { const d = c.end - c.start;
-    const b = el('button', {'data-id': c.block, title: `${c.name}: clic para elegirlo, doble clic para repetirlo, arrastrá para moverlo`}, c.name || 'Sin nombre');
+    const b = el('button', {title: `${c.name}: clic para elegirlo, doble clic para repetirlo, arrastrá para moverlo. Con Shift o Cmd elegís varios`}, c.name || 'Sin nombre');
     b.style.flex = `${d} 0 ${Math.max(ANCHO_MIN, d * PPS_MIN)}px`; return b; }));
-  marcarElegido(); if (foco && elegido) boton(elegido).focus();
+  marcarElegidos(); if (elegidos.length) { aLaVista(botones()[elegidos[0]]); if (foco) botones()[elegidos[0]].focus(); }
 }
-const boton = id => $(`#bloques [data-id="${id}"]`);
-function marcarElegido() {
-  $$('#bloques button').forEach(b => { const si = b.dataset.id === elegido; b.classList.toggle('elegido', si); b.setAttribute('aria-pressed', si); });
-  const i = E.order.indexOf(elegido), n = E.order.length;
-  $('#moverizq').disabled = i < 1; $('#moverder').disabled = i < 0 || i === n - 1; $('#eliminar').disabled = i < 0 || n === 1;
+function marcarElegidos() {
+  const m = elegidos.length, n = E.order.length;
+  botones().forEach((b, i) => { const si = elegidos.includes(i); b.classList.toggle('elegido', si); b.setAttribute('aria-pressed', si); });
+  $('#moverizq').disabled = !m || !correr(-1); $('#moverder').disabled = !m || !correr(1); $('#duplicar').disabled = !m; $('#eliminar').disabled = !m || m === n;
   $('#deshacer').disabled = !hechos.length; $('#rehacer').disabled = !rehechos.length; $('#inicial').disabled = mismo(E.order, E.initial);
-  if (elegido) aLaVista(boton(elegido));
+  $('#cuantos').textContent = m > 1 ? `${m} acordes elegidos` : '';
 }
 function aLaVista(b) { const c = $('#bloques'); if (b.offsetLeft < c.scrollLeft) c.scrollLeft = b.offsetLeft; else if (b.offsetLeft + b.offsetWidth > c.scrollLeft + c.clientWidth) c.scrollLeft = b.offsetLeft + b.offsetWidth - c.clientWidth; }
-function marcarSonando(k) { $$('#bloques button').forEach((b, i) => { if (b.classList.contains('on') === (i === k)) return; b.classList.toggle('on', i === k); if (i === k && marcha && !arrastre) aLaVista(b); }); }
-function elegirBloque(id) { elegido = id; if (id) ir(bloque(id).start); marcarElegido(); }
+function marcarSonando(k) { botones().forEach((b, i) => { if (b.classList.contains('on') === (i === k)) return; b.classList.toggle('on', i === k); if (i === k && marcha && !arrastre) aLaVista(b); }); }
+function elegirBloques(sel) { elegidos = [...new Set(sel)].sort((a, b) => a - b); if (elegidos.length) ir(P.chords[elegidos[0]].start); marcarElegidos(); }
+const tramo = (a, b) => posiciones().slice(Math.min(a, b), Math.max(a, b) + 1);
 
+/* Arrastrar un bloque lo mueve, junto con los demás elegidos. Arrastrar por la franja de arriba elige varios. */
 { const caja = $('#bloques'); let movido = false;
-  const de = e => e.target.closest('#bloques button');
+  const cual = e => botones().indexOf(e.target.closest('#bloques button'));
+  const dentro = () => arrastre.x - caja.getBoundingClientRect().left + caja.scrollLeft;
   const ubicar = () => { // entre qué bloques cae
-    const r = caja.getBoundingClientRect(), x = arrastre.x - r.left + caja.scrollLeft, bs = $$('#bloques button');
-    let k = bs.findIndex(b => x < b.offsetLeft + b.offsetWidth / 2); if (k < 0) k = bs.length; arrastre.k = k;
+    const x = dentro(), bs = botones(); let k = bs.findIndex(b => x < b.offsetLeft + b.offsetWidth / 2); if (k < 0) k = bs.length; arrastre.k = k;
     const m = arrastre.marca; m.style.left = Math.max(0, (k < bs.length ? bs[k].offsetLeft : bs.at(-1).offsetLeft + bs.at(-1).offsetWidth) - 3) + 'px';
-    const i = E.order.indexOf(arrastre.id); m.classList.toggle('igual', k === i || k === i + 1);
+    m.classList.toggle('igual', !juntarEn(arrastre.sel, k));
   };
-  caja.onpointerdown = e => { movido = false; const b = de(e); if (!b || e.button) return; b.setPointerCapture(e.pointerId); arrastre = {id: b.dataset.id, b, x0: e.clientX, x: e.clientX}; };
+  const abarcar = () => { // qué bloques toca el tramo marcado
+    const x = dentro(), a = Math.min(x, arrastre.desde), b = Math.max(x, arrastre.desde);
+    Object.assign(arrastre.marca.style, {left: a + 'px', width: b - a + 'px'});
+    elegidos = [...new Set([...arrastre.previos, ...botones().flatMap((q, i) => q.offsetLeft < b && q.offsetLeft + q.offsetWidth > a ? [i] : [])])].sort((p, q) => p - q); marcarElegidos();
+  };
+  caja.onpointerdown = e => {
+    movido = false; if (e.button) return; const i = cual(e);
+    if (i < 0 && e.clientY - caja.getBoundingClientRect().top > 20) return; // la barra de scroll
+    (i < 0 ? caja : botones()[i]).setPointerCapture(e.pointerId);
+    arrastre = {i, x0: e.clientX, x: e.clientX, antes: elegidos}; arrastre.desde = dentro(); arrastre.previos = e.shiftKey || e.metaKey ? elegidos : [];
+  };
   caja.onpointermove = e => {
-    if (!arrastre) return; arrastre.x = e.clientX;
+    if (!arrastre) return; arrastre.x = e.clientX; const mueve = arrastre.i >= 0, seguir = mueve ? ubicar : abarcar;
     if (!arrastre.marca) {
       if (Math.abs(e.clientX - arrastre.x0) < 6) return;
-      movido = true; pausar(); arrastre.b.classList.add('arrastrado'); caja.append(arrastre.marca = el('i', {class: 'marca'}));
-      arrastre.reloj = setInterval(() => { const r = caja.getBoundingClientRect(), d = arrastre.x < r.left + 40 ? -14 : arrastre.x > r.right - 40 ? 14 : 0; if (d) { caja.scrollLeft += d; ubicar(); } }, 16);
+      movido = true; pausar(); caja.append(arrastre.marca = el('i', {class: mueve ? 'marca' : 'lazo'}));
+      if (mueve) { arrastre.sel = elegidos.includes(arrastre.i) ? elegidos : [arrastre.i]; arrastre.sel.forEach(i => botones()[i].classList.add('arrastrado')); }
+      arrastre.reloj = setInterval(() => { const r = caja.getBoundingClientRect(), d = arrastre.x < r.left + 40 ? -14 : arrastre.x > r.right - 40 ? 14 : 0, s = caja.scrollLeft; if (d) { caja.scrollLeft += d; if (caja.scrollLeft !== s) seguir(); } }, 16);
     }
-    ubicar();
+    seguir();
   };
-  caja.onpointerup = () => { if (!arrastre) return; const {id, marca, k} = arrastre; soltarArrastre(); if (marca) { elegirBloque(id); llevar(id, () => k); } };
-  caja.onpointercancel = () => soltarArrastre();
-  caja.onclick = e => { const b = de(e); if (movido) { movido = false; return; } if (b) elegirBloque(b.dataset.id); };
-  caja.ondblclick = e => { const b = de(e); if (!b) return; const c = bloque(b.dataset.id); bucle = [c.start, c.end]; ponerBucle(true); ir(c.start); };
+  caja.onpointerup = () => { if (!arrastre) return; const {i, marca, k, sel} = arrastre; soltarArrastre();
+    if (i < 0) elegirBloques(marca ? elegidos : []); else if (marca) { elegirBloques(sel); aplicar(() => juntarEn(sel, k)); } };
+  caja.onpointercancel = () => cancelarArrastre();
+  caja.onclick = e => { const i = cual(e); if (movido) { movido = false; return; } if (i < 0) return;
+    if (e.shiftKey && elegidos.length) return elegirBloques(tramo(ancla, i));
+    ancla = i; elegirBloques(e.metaKey ? elegidos.includes(i) ? elegidos.filter(x => x !== i) : [...elegidos, i] : [i]); };
+  caja.ondblclick = e => { const i = cual(e); if (i < 0 || e.shiftKey || e.metaKey) return; const c = P.chords[i]; bucle = [c.start, c.end]; ponerBucle(true); ir(c.start); };
 }
-function soltarArrastre() { if (!arrastre) return; clearInterval(arrastre.reloj); arrastre.marca?.remove(); arrastre.b.classList.remove('arrastrado'); arrastre = null; }
+function soltarArrastre() { if (!arrastre) return; clearInterval(arrastre.reloj); arrastre.marca?.remove(); botones().forEach(b => b.classList.remove('arrastrado')); arrastre = null; }
+function cancelarArrastre() { if (!arrastre) return; elegidos = arrastre.antes; soltarArrastre(); marcarElegidos(); }
 
 /* ---------- atajos propios; devuelve true si ya atendió la tecla ---------- */
 function teclaEdicion(e) {
-  const k = e.key, cmd = e.metaKey || e.ctrlKey;
-  if (arrastre) { if (k === 'Escape') soltarArrastre(); e.preventDefault(); return true; }
-  if (cmd && k.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? rehacerOrden() : deshacerOrden(); return true; }
-  if (cmd) return true;
+  const k = e.key, cmd = e.metaKey || e.ctrlKey, l = k.toLowerCase();
+  if (arrastre) { if (k === 'Escape') cancelarArrastre(); e.preventDefault(); return true; }
+  if (cmd) {
+    if (l === 'z') { e.preventDefault(); e.shiftKey ? rehacerOrden() : deshacerOrden(); }
+    else if (l === 'd') { e.preventDefault(); if (!e.repeat) duplicar(); }
+    else if (l === 'a') { e.preventDefault(); elegirBloques(posiciones()); }
+    return true;
+  }
   if (e.altKey) { if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); mover(k === 'ArrowLeft' ? -1 : 1); } return true; }
   if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); if (!e.repeat) eliminar(); return true; }
-  if (k === 'Escape') { elegirBloque(null); return true; }
+  if (k === 'Escape') { elegirBloques([]); return true; }
   return false;
 }

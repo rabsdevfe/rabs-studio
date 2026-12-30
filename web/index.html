@@ -52,13 +52,15 @@
         <div id="orden">
           <button id="moverizq" title="Alt + flecha izquierda">Mover a la izquierda</button>
           <button id="moverder" title="Alt + flecha derecha">Mover a la derecha</button>
+          <button id="duplicar" title="Cmd + D">Duplicar</button>
           <button id="eliminar" title="Tecla Borrar">Eliminar</button>
-          <span></span>
+          <span id="cuantos" aria-live="polite"></span>
           <button id="deshacer" title="Cmd + Z">Deshacer</button>
           <button id="rehacer" title="Cmd + Shift + Z">Rehacer</button>
           <button id="inicial">Volver al orden inicial</button>
         </div>
-        <div id="bloques" role="group" aria-label="Acordes en orden. Arrastrá uno para moverlo."></div>
+        <div id="franja"><p id="pista">Arrastrá por esta franja para elegir varios</p>
+        <div id="bloques" role="group" aria-label="Acordes en orden. Arrastrá uno para moverlo. Con Shift o Cmd elegís varios."></div></div>
       </div>
       <canvas id="mapa" aria-label="Vista completa. Clic para ir a un momento, arrastrar para repetir un tramo."></canvas>
     </div>

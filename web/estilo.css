@@ -52,13 +52,15 @@ h1{font-size:34px;letter-spacing:-.02em;margin:0 0 20px}
 #taller.editando{grid-template-columns:1fr}
 .editando #izq,.editando #editar,.editando #calibrar,.editando #sonido,.editando #acordes{display:none}
 .editando #caida{cursor:default}
-#orden{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}#orden span{flex:1}
-#bloques{position:relative;display:flex;overflow-x:auto;margin-bottom:6px;user-select:none;-webkit-user-select:none}
+#orden{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}#orden span{flex:1;align-self:center;color:var(--tenue);font-size:14px}
+#franja{position:relative}#pista{position:absolute;left:8px;top:1px;margin:0;font-size:12px;line-height:18px;color:var(--tenue);pointer-events:none;z-index:1}
+#bloques{position:relative;display:flex;padding-top:20px;background:var(--ebano);cursor:crosshair;touch-action:none;overflow-x:auto;margin-bottom:6px;user-select:none;-webkit-user-select:none}
 #bloques button{height:52px;min-width:0;padding:0 9px;text-align:left;overflow:hidden;text-overflow:ellipsis;border-radius:0;border-left:2px solid var(--pano);background:var(--pano2);font-weight:600;font-size:16px;cursor:grab;touch-action:none}
 #bloques button:hover{background:var(--pano3)}#bloques button.on{background:var(--marfil);color:var(--ebano)}
 #bloques button.elegido{box-shadow:inset 0 0 0 3px var(--der)}#bloques button:focus-visible{outline-offset:-2px}
 #bloques button.arrastrado{opacity:.45;cursor:grabbing}
 #bloques .marca{position:absolute;top:0;bottom:0;width:6px;background:var(--fieltro);pointer-events:none}#bloques .marca.igual{opacity:.35}
+#bloques .lazo{position:absolute;top:0;bottom:0;background:#ffb84d40;border:1px solid var(--der);pointer-events:none}
 #mapa{width:100%;height:64px;display:block;background:var(--ebano);cursor:text;touch-action:none}
 #mandos{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 #play{min-width:112px}#reloj{font-variant-numeric:tabular-nums;color:var(--tenue);min-width:92px}

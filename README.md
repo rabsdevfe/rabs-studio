@@ -13,8 +13,9 @@ Los reels analizados quedan en `proyectos/`. Los que quitás pasan a `proyectos/
 
 ## Editar
 
-El botón "Editar" de un reel crea una copia y la abre sin video, para cambiar el orden de los acordes o eliminarlos.
+El botón "Editar" de un reel crea una copia y la abre sin video, para cambiar el orden de los acordes, duplicarlos o eliminarlos.
 El reel original no cambia. Los acordes de menos de 0,6 s se unen a su vecino. Cada cambio se guarda solo.
+Para elegir varios, arrastrá por la franja de arriba de los acordes, o hacé clic con Shift (un tramo) o Cmd (de a uno).
 
 Las copias quedan en `ediciones/` y aparecen en la biblioteca, debajo de los reels. Las que quitás pasan a `ediciones/_papelera/`.
 
@@ -23,8 +24,8 @@ Las copias quedan en `ediciones/` y aparecen en la biblioteca, debajo de los ree
 Espacio reproduce, R repite, flechas izquierda y derecha avanzan (con Shift, más rápido).
 Con una nota elegida: 1 a 5 cambian el dedo, flechas arriba y abajo la altura, Borrar la descarta. Cmd+Z deshace.
 
-En Editar, con un acorde elegido: Alt con flecha izquierda o derecha lo mueve, Supr o Borrar lo elimina.
-Doble clic lo repite. Cmd+Z deshace y Cmd+Shift+Z rehace.
+En Editar, con uno o más acordes elegidos: Alt con flecha izquierda o derecha los mueve, Cmd+D los duplica, Supr o Borrar los elimina.
+Cmd+A elige todos. Doble clic en uno lo repite. Cmd+Z deshace y Cmd+Shift+Z rehace.
 
 ## Solo el motor
 
