@@ -5,7 +5,7 @@ const BEMOL = ['Do','Reb','Re','Mib','Mi','Fa','Solb','Sol','Lab','La','Sib','Si
 const CENTRO = {0:.5,2:1.5,4:2.5,5:3.5,7:4.5,9:5.5,11:6.5,1:.93,3:2.08,6:3.9,8:5,10:6.1};
 const negra = p => [1,3,6,8,10].includes(p % 12), kx = p => (Math.floor(p / 12) - 4) * 7 + CENTRO[p % 12];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-let info = null, P = null, sel = null, undo = [], vel = 1, son = 'reel', manos = {D: true, I: true}, bucle = null, enBucle = false;
+let info = null, P = null, E = null, sel = null, undo = [], vel = 1, son = 'reel', manos = {D: true, I: true}, bucle = null, enBucle = false;
 const audio = new Audio(); audio.preload = 'auto';
 const video = $('#video');
 
@@ -22,6 +22,7 @@ async function api(ruta, op = {}) {
 }
 const el = (t, a = {}, ...h) => { const e = document.createElement(t); for (const k in a) k.startsWith('on') ? e[k] = a[k] : k === 'class' ? e.className = a[k] : e.setAttribute(k, a[k]); e.append(...h); return e; };
 const nombre = p => (P?.key?.sharps ? SOST : BEMOL)[p % 12];
+const base = () => (E ? 'ediciones/' : 'proyectos/') + info.id; // E: la copia abierta en Editar (editar.js)
 const seg = t => { t = Math.max(0, t); return Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0'); };
 
 /* ---------- biblioteca ---------- */
@@ -30,6 +31,7 @@ async function biblioteca() {
   clearTimeout(sondeo);
   let ds; try { ds = await api('proyectos'); } catch (e) { decir(e.message); return; }
   if ($('#biblioteca').hidden) return;
+  listarCopias();
   $('#vacio').hidden = ds.length > 0;
   $('#cuenta').textContent = ds.length ? ds.length + (ds.length === 1 ? ' guardado en esta Mac' : ' guardados en esta Mac') : '';
   $('#lista').replaceChildren(...ds.map(d => {
@@ -65,15 +67,18 @@ addEventListener('drop', e => { e.preventDefault(); $('#soltar').hidden = true; 
 $('#marca').onclick = irBiblioteca;
 function irBiblioteca() { if (location.hash) location.hash = ''; else ruta(); }
 
+let turno = 0;
 async function ruta() {
-  const id = location.hash.slice(1);
-  pausar(); await guardarYa();
+  const id = location.hash.slice(1), mio = ++turno, vigente = () => mio === turno;
+  pausar(); if (E) await cola; await guardarYa(); if (!vigente()) return;
+  cerrarEdicion();
   if (!id) { P = null; $('#taller').hidden = true; $('#biblioteca').hidden = false; return biblioteca(); }
   try {
-    const d = await api('proyectos/' + id);
+    if (id.startsWith('editar/')) return await abrirEdicion(id.slice(7), vigente);
+    const d = await api('proyectos/' + id); if (!vigente()) return;
     if (d.status !== 'listo') return irBiblioteca();
     abrir(d);
-  } catch (e) { decir(e.message); irBiblioteca(); }
+  } catch (e) { if (vigente()) { decir(e.message); irBiblioteca(); } }
 }
 addEventListener('hashchange', ruta);
 
@@ -90,8 +95,8 @@ function abrir(d) {
   rangos(); refrescar(); enlaceMidi();
 }
 let r0, r1;
-function rangos() {
-  const ps = P.notes.filter(n => !n.ghost).map(n => n.pitch);
+function rangos(ns = P.notes) {
+  const ps = ns.filter(n => !n.ghost).map(n => n.pitch);
   let a = Math.floor(Math.min(...ps, 60) / 12) * 12, b = Math.ceil((Math.max(...ps, 60) + 1) / 12) * 12;
   if (Math.min(...ps) >= 60) a = Math.floor(Math.min(...ps) / 12) * 12;
   while (b - a < 36) { a -= 12; if (b - a < 36) b += 12; }
@@ -105,32 +110,33 @@ function refrescar() {
     b.onclick = () => ir(c.start); b.ondblclick = () => { bucle = [c.start, Math.min(c.end, D)]; ponerBucle(true); ir(c.start); }; return b; }));
   panel();
 }
-function enlaceMidi() { $('#midi').href = `/api/proyectos/${info.id}/midi?octava=${$('#octava').value}`; }
+function enlaceMidi() { $('#midi').href = `/api/${base()}/midi?octava=${$('#octava').value}`; }
 $('#octava').onchange = enlaceMidi;
-$('#midi').onclick = async e => { if (tG) { e.preventDefault(); await guardarYa(); location.href = $('#midi').href; } };
-$('#titulo').onchange = e => { const t = e.target.value.trim(); if (!t) return e.target.value = info.title; info.title = t; api(`proyectos/${info.id}/titulo`, {method: 'PUT', json: {title: t}}).catch(x => decir(x.message)); };
+$('#midi').onclick = async e => { if (tG || E) { e.preventDefault(); await (E ? cola : guardarYa()); location.href = $('#midi').href; } };
+$('#titulo').onchange = e => { const t = e.target.value.trim(); if (!t) return e.target.value = info.title; info.title = t; api(`${base()}/titulo`, {method: 'PUT', json: {title: t}}).catch(x => decir(x.message)); };
 $('#titulo').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 
 /* ---------- correcciones ---------- */
-let tG = null;
+let tG = null, enVuelo = Promise.resolve();
 function cambiar(f) {
-  if (!sel) return; undo.push(JSON.stringify(P.notes)); if (undo.length > 100) undo.shift();
+  if (E || !sel) return; undo.push(JSON.stringify(P.notes)); if (undo.length > 100) undo.shift();
   f(sel); sel.conf = 1; sel.doubt = false; refrescar(); guardar();
 }
 function guardar() { clearTimeout(tG); tG = setTimeout(guardarYa, 500); }
 async function guardarYa() {
-  if (!tG || !P) return; clearTimeout(tG); tG = null; const de = P;
-  try { const r = await api(`proyectos/${info.id}/notas`, {method: 'PUT', json: {notes: P.notes}}); if (P === de && !tG) { P.chords = r.chords; P.key = r.key; refrescar(); } }
+  if (E || !tG || !P) return; clearTimeout(tG); tG = null; const de = P;
+  try { const pedido = api(`proyectos/${info.id}/notas`, {method: 'PUT', json: {notes: P.notes}}); enVuelo = pedido.catch(() => {}); const r = await pedido; if (P === de && !tG) { P.chords = r.chords; P.key = r.key; refrescar(); } }
   catch (e) { decir('No se guardó la corrección. ' + e.message, 7000); }
 }
-function deshacer() { if (!undo.length) return; const id = sel?.id; P.notes = JSON.parse(undo.pop()); sel = P.notes.find(n => n.id === id) || null; refrescar(); guardar(); }
+function deshacer() { if (E || !undo.length) return; const id = sel?.id; P.notes = JSON.parse(undo.pop()); sel = P.notes.find(n => n.id === id) || null; refrescar(); guardar(); }
 const altura = d => cambiar(n => n.pitch = clamp(n.pitch + d, 21, 108));
 function siguienteDuda() {
   const q = P.notes.filter(n => n.doubt && !n.ghost); if (!q.length) return;
   const t = sel ? sel.start + sel.id * 1e-6 : -1; const n = q.find(n => n.start + n.id * 1e-6 > t) || q[0]; elegir(n);
 }
-function elegir(n) { sel = n; pausar(); if (n) ir(n.start + .03); panel(); }
+function elegir(n) { if (E) return; sel = n; pausar(); if (n) ir(n.start + .03); panel(); }
 function panel() {
+  if (E) return;
   const c = $('#nota'), dudas = P.notes.filter(n => n.doubt && !n.ghost).length, fuera = P.notes.filter(n => n.ghost).length;
   const bDuda = dudas ? el('button', {onclick: siguienteDuda}, sel ? 'Siguiente dudosa' : 'Revisar') : '';
   const bAtras = undo.length ? el('button', {onclick: deshacer}, 'Deshacer') : '';
@@ -153,30 +159,33 @@ function panel() {
 
 /* ---------- reproducción: manda el audio, el video lo sigue con su desfase ---------- */
 const reloj = {t: 0, base: 0, a: 0};
+const sonando = () => E ? marcha : !audio.paused;
 function ahora() {
-  if (audio.paused) return reloj.t;
+  if (!sonando()) return reloj.t;
   const n = performance.now() / 1000; let t = reloj.a + (n - reloj.base) * vel;
+  if (E) return reloj.t = Math.min(t, P.duration);
   if (Math.abs(t - audio.currentTime) > .06) { reloj.a = t = audio.currentTime; reloj.base = n; }
   return reloj.t = t;
 }
 function ir(t) {
-  reloj.t = clamp(t, 0, P.duration - .05); audio.currentTime = reloj.t; reloj.a = reloj.t; reloj.base = performance.now() / 1000;
-  callar(); video.currentTime = Math.max(0, reloj.t + P.lag);
+  reloj.t = clamp(t, 0, P.duration - .05); if (!E) audio.currentTime = reloj.t; reloj.a = reloj.t; reloj.base = performance.now() / 1000;
+  callar(); if (E) return; video.currentTime = Math.max(0, reloj.t + P.lag);
 }
 async function tocar() {
   if (reloj.t > P.duration - .15) ir(enBucle ? bucle[0] : 0);
   if (enBucle && (reloj.t < bucle[0] - .05 || reloj.t >= bucle[1])) ir(bucle[0]);
+  if (E) return tocarEdicion();
   prepararSonido(); audio.playbackRate = video.playbackRate = vel; audio.preservesPitch = true; audio.muted = son !== 'reel';
   try { await audio.play(); } catch { return; }
   reloj.a = audio.currentTime; reloj.base = performance.now() / 1000; prox = 0; video.play().catch(() => {}); $('#play').textContent = 'Pausar';
 }
-function pausar() { if (!audio.paused) { ahora(); audio.pause(); } video.pause(); callar(); $('#play').textContent = 'Reproducir'; }
-$('#play').onclick = () => audio.paused ? tocar() : pausar();
+function pausar() { if (E) { ahora(); marcha = false; } if (!audio.paused) { ahora(); audio.pause(); } video.pause(); callar(); $('#play').textContent = 'Reproducir'; }
+$('#play').onclick = () => sonando() ? pausar() : tocar();
 audio.onended = pausar;
 [.25, .5, .75, 1].forEach(v => $('#vel').append(el('button', {class: v === 1 ? 'on' : '', onclick: e => { ahora(); vel = v; reloj.a = reloj.t; reloj.base = performance.now() / 1000; audio.playbackRate = video.playbackRate = v; callar(); $$('#vel button').forEach(b => b.classList.toggle('on', b === e.target)); }}, String(v).replace('.', ',') + '×')));
 function ponerSon(s) { son = s; audio.muted = s !== 'reel'; callar(); $$('[data-son]').forEach(b => b.classList.toggle('on', b.dataset.son === s)); }
 $$('[data-son]').forEach(b => b.onclick = () => { ponerSon(b.dataset.son); if (son === 'reel' && !(manos.D && manos.I)) { manos = {D: true, I: true}; $$('[data-mano]').forEach(x => x.classList.add('on')); } });
-$$('[data-mano]').forEach(b => b.onclick = () => { const m = b.dataset.mano; manos[m] = !manos[m]; b.classList.toggle('on', manos[m]); callar(); if (son === 'reel' && !manos[m]) { ponerSon('midi'); decir('Para silenciar una mano paso a las notas detectadas: en el audio del reel suenan las dos juntas.'); } });
+$$('[data-mano]').forEach(b => b.onclick = () => { const m = b.dataset.mano; manos[m] = !manos[m]; b.classList.toggle('on', manos[m]); callar(); if (!E && son === 'reel' && !manos[m]) { ponerSon('midi'); decir('Para silenciar una mano paso a las notas detectadas: en el audio del reel suenan las dos juntas.'); } });
 function ponerBucle(v) { enBucle = v; $('#bucle').classList.toggle('on', v); }
 $('#bucle').onclick = () => { if (!enBucle && !bucle) { const c = P.chords.find(c => reloj.t >= c.start && reloj.t < c.end); bucle = c ? [c.start, Math.min(c.end, P.duration)] : [0, P.duration]; } ponerBucle(!enBucle); };
 
@@ -200,7 +209,7 @@ function nota(n, cuando, dur) {
 }
 function callar() { if (ctx) vivas.forEach(x => { x.g.gain.cancelScheduledValues(ctx.currentTime); x.g.gain.setTargetAtTime(0, ctx.currentTime, .015); x.os.forEach(o => { try { o.stop(ctx.currentTime + .1); } catch {} }); }); vivas = []; prox = 0; }
 function programar(t) {
-  if (son !== 'midi' || audio.paused) return; const hasta = t + .15 * vel, desde = Math.max(t - .03, prox); const tope = enBucle ? bucle[1] : 1e9;
+  if (!E && son !== 'midi' || !sonando()) return; const hasta = t + .15 * vel, desde = Math.max(t - .03, prox); const tope = enBucle ? bucle[1] : 1e9;
   for (const n of P.notes) if (!n.ghost && manos[n.hand] && n.start >= desde && n.start < hasta && n.start < tope) nota(n, ctx.currentTime + Math.max(0, (n.start - t) / vel), Math.max(.08, (finPedal.get(n.id) - n.start) / vel));
   prox = hasta;
 }
@@ -250,13 +259,15 @@ function dibDedos(t) {
 let actual = -2;
 function cuadro() {
   requestAnimationFrame(cuadro); if (!P || $('#taller').hidden) return; let t = ahora();
-  if (enBucle && !audio.paused && t >= bucle[1] - .01) { ir(bucle[0]); t = reloj.t; }
-  if (!audio.paused) { programar(t); const o = t + P.lag; if (o >= 0 && video.readyState > 1 && !video.seeking && o < P.duration - .1) { const d = o - video.currentTime; if (Math.abs(d) > .25) video.currentTime = o; else { const r = Math.abs(d) < .02 ? vel : vel * clamp(1 + d * 2, .6, 1.4); if (Math.abs(video.playbackRate - r) > .01) video.playbackRate = r; } } }
-  dibCaida(t); dibMapa(t); dibDedos(t); $('#reloj').textContent = `${seg(t)} / ${seg(P.duration)}`;
+  if (enBucle && sonando() && t >= bucle[1] - .01) { ir(bucle[0]); t = reloj.t; }
+  if (E && marcha) { if (t >= P.duration) pausar(); else programar(t); }
+  if (!E && !audio.paused) { programar(t); const o = t + P.lag; if (o >= 0 && video.readyState > 1 && !video.seeking && o < P.duration - .1) { const d = o - video.currentTime; if (Math.abs(d) > .25) video.currentTime = o; else { const r = Math.abs(d) < .02 ? vel : vel * clamp(1 + d * 2, .6, 1.4); if (Math.abs(video.playbackRate - r) > .01) video.playbackRate = r; } } }
+  dibCaida(t); dibMapa(t); if (!E) dibDedos(t); $('#reloj').textContent = `${seg(t)} / ${seg(P.duration)}`;
   const k = P.chords.findIndex(c => t >= c.start - .02 && t < c.end); const nm = P.chords[k]?.name || ''; if ($('#acorde').textContent !== nm) $('#acorde').textContent = nm;
+  if (E) return marcarSonando(k);
   $$('#acordes button').forEach((b, i) => { if (b.classList.contains('on') !== (i === k)) b.classList.toggle('on', i === k); });
 }
-$('#caida').onclick = e => { const hit = cajas.filter(([x, y, a, l]) => e.offsetX >= x - 3 && e.offsetX <= x + a + 3 && e.offsetY >= y - 3 && e.offsetY <= y + l + 3).pop(); if (hit) elegir(hit[4]); else { sel = null; panel(); } };
+$('#caida').onclick = e => { if (E) return; const hit = cajas.filter(([x, y, a, l]) => e.offsetX >= x - 3 && e.offsetX <= x + a + 3 && e.offsetY >= y - 3 && e.offsetY <= y + l + 3).pop(); if (hit) elegir(hit[4]); else { sel = null; panel(); } };
 $('#caida').addEventListener('wheel', e => { e.preventDefault(); pausar(); ir(reloj.t - e.deltaY / 260); }, {passive: false});
 { let ini = null; const m = $('#mapa'), T = e => clamp(e.offsetX / m.clientWidth, 0, 1) * P.duration;
   m.onpointerdown = e => { m.setPointerCapture(e.pointerId); ini = {t: T(e), x: e.offsetX, m: false}; };
@@ -264,8 +275,9 @@ $('#caida').addEventListener('wheel', e => { e.preventDefault(); pausar(); ir(re
   m.onpointerup = e => { if (!ini) return; if (ini.m && bucle[1] - bucle[0] > .2) { ponerBucle(true); ir(bucle[0]); } else { if (!ini.m && enBucle && (ini.t < bucle[0] || ini.t > bucle[1])) ponerBucle(false); ir(ini.t); } ini = null; }; }
 addEventListener('keydown', e => {
   if (!P || $('#dlg').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+  if (E && teclaEdicion(e)) return;
   const k = e.key; if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'z') { e.preventDefault(); return deshacer(); } if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (k === ' ') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); audio.paused ? tocar() : pausar(); }
+  if (k === ' ') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); sonando() ? pausar() : tocar(); }
   else if (k === 'ArrowLeft') ir(reloj.t - (e.shiftKey ? 1 : .1)); else if (k === 'ArrowRight') ir(reloj.t + (e.shiftKey ? 1 : .1));
   else if (k === 'r' || k === 'R') $('#bucle').click(); else if (k === 'Escape') { sel = null; panel(); }
   else if (sel) { if (k === 'ArrowUp') { e.preventDefault(); altura(1); } else if (k === 'ArrowDown') { e.preventDefault(); altura(-1); } else if (k >= '1' && k <= '5') cambiar(n => n.finger = +k); else if (k === 'Backspace' || k === 'Delete') cambiar(n => n.ghost = !n.ghost); }
@@ -309,4 +321,4 @@ $('#dlgsi').onclick = async () => {
   try { clearTimeout(tG); tG = null; await api(`proyectos/${info.id}/teclado`, {method: 'POST', json: {time: +$('#momento').value, points: pts.map(([x, y], i) => ({pitch: i < 2 ? a : b, end: e[i], x, y}))}}); $('#dlg').close(); irBiblioteca(); } catch (x) { decir(x.message, 7000); }
 };
 
-requestAnimationFrame(cuadro); ruta();
+addEventListener('DOMContentLoaded', () => { requestAnimationFrame(cuadro); ruta(); }); // espera a editar.js

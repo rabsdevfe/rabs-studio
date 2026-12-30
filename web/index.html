@@ -24,6 +24,7 @@
     <p>Todavía no hay ninguno. Pegá arriba el link de un reel donde se vean las manos y el teclado, o arrastrá un video a esta ventana.</p>
   </div>
   <ul id="lista"></ul>
+  <section id="copias" hidden><h2>Copias para editar</h2><ul id="listacopias"></ul></section>
 </main>
 
 <main id="taller" hidden>
@@ -37,6 +38,7 @@
       <div id="ahora"><span id="acorde"></span></div>
       <div id="datos"><input id="titulo" aria-label="Nombre del reel" maxlength="80"><p id="tono"></p></div>
       <div id="acciones">
+        <button id="editar" title="Crea una copia para cambiar el orden de los acordes">Editar</button>
         <button id="calibrar">Ajustar teclado</button>
         <label>Octava <select id="octava"><option value="2">+2</option><option value="1">+1</option><option value="0" selected>original</option><option value="-1">−1</option><option value="-2">−2</option></select></label>
         <a id="midi" class="boton fuerte">Descargar MIDI</a>
@@ -46,13 +48,25 @@
     <canvas id="caida" tabindex="0" aria-label="Notas que caen hacia el teclado. Hacé clic en una para corregirla."></canvas>
     <div id="tira">
       <div id="acordes"></div>
+      <div id="editor" hidden>
+        <div id="orden">
+          <button id="moverizq" title="Alt + flecha izquierda">Mover a la izquierda</button>
+          <button id="moverder" title="Alt + flecha derecha">Mover a la derecha</button>
+          <button id="eliminar" title="Tecla Borrar">Eliminar</button>
+          <span></span>
+          <button id="deshacer" title="Cmd + Z">Deshacer</button>
+          <button id="rehacer" title="Cmd + Shift + Z">Rehacer</button>
+          <button id="inicial">Volver al orden inicial</button>
+        </div>
+        <div id="bloques" role="group" aria-label="Acordes en orden. Arrastrá uno para moverlo."></div>
+      </div>
       <canvas id="mapa" aria-label="Vista completa. Clic para ir a un momento, arrastrar para repetir un tramo."></canvas>
     </div>
     <div id="mandos">
       <button id="play" class="fuerte" title="Barra espaciadora">Reproducir</button>
       <span id="reloj"></span>
       <div class="grupo" id="vel" role="group" aria-label="Velocidad"></div>
-      <div class="grupo" role="group" aria-label="Sonido"><button data-son="reel" class="on">Audio del reel</button><button data-son="midi">Notas detectadas</button></div>
+      <div class="grupo" id="sonido" role="group" aria-label="Sonido"><button data-son="reel" class="on">Audio del reel</button><button data-son="midi">Notas detectadas</button></div>
       <div class="grupo manos" role="group" aria-label="Manos"><button data-mano="I" class="on">Izquierda</button><button data-mano="D" class="on">Derecha</button></div>
       <button id="bucle" title="Tecla R">Repetir</button>
     </div>
@@ -76,5 +90,6 @@
 <div id="soltar" hidden>Soltá el video para analizarlo</div>
 <div id="mensaje" role="status"></div>
 <script src="app.js"></script>
+<script src="editar.js"></script>
 </body>
 </html>
